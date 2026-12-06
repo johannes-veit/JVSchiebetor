@@ -39,6 +39,9 @@
 
 
 
+#jvs-root .jvs-percent {font-size:clamp(12px,13cqw,32px);font-weight:500;line-height:1.15;font-variant-numeric:tabular-nums;white-space:nowrap}
+#jvs-root .jvs-eta {font-size:clamp(10px,8cqw,20px);line-height:1.15;overflow-wrap:normal;word-break:normal;font-variant-numeric:tabular-nums}
+#jvs-root .jvs-eta:empty {display:none}
 /* Smartphone: reserve space for the host app header, tile title and outer margins.
    Explicit height also caps the grid if the host offers a taller container. */
 @media(max-width:600px) and (orientation:portrait){#jvs-root {height:85vh;min-height:85vh;max-height:85vh;height:85dvh;min-height:85dvh;max-height:85dvh}}
@@ -65,6 +68,8 @@
       <div class="jvs-state" role="status" aria-live="polite">GESTOPPT</div>
       <div class="jvs-footer">
         <div class="jvs-note"></div>
+        <div class="jvs-percent" aria-label="Schließgrad">– %</div>
+        <div class="jvs-eta"></div>
 
       </div>
     </div>
@@ -79,10 +84,13 @@
   const initial = __JVS_INITIAL__;
   let ready = false;
   let latest = null;
+  let receivedAt = 0;
   let shownSignal = -1;
   const positionCard = root.querySelector('.jvs-position');
   const positionText = root.querySelector('.jvs-state');
 
+  const percentText = root.querySelector('.jvs-percent');
+  const etaText = root.querySelector('.jvs-eta');
   const effectClasses = ['jvs-yellow-flash','jvs-green','jvs-red-flash','jvs-red'];
   function renderSignal() {
     if (!latest) return;
@@ -94,14 +102,29 @@
       shownSignal = sig;
     }
   }
+  function renderEstimate() {
+    if (!latest) return;
+    const p = latest.positionPercent;
+    const remaining = latest.positionRemaining;
+    const moving = latest.position === 'LÄUFT AUF' || latest.position === 'LÄUFT ZU';
+    // Relative heartbeat avoids clock skew between SymBox and phone.
+    const fresh = !moving || (Number(latest.positionEstimateUntil || 0)>0 && Date.now()-receivedAt<4000);
+    const valid = latest.online === true && fresh && Number.isInteger(p) && p >= 0 && p <= 100;
+    percentText.textContent = valid ? (p + ' %') : '– %';
+    etaText.textContent = valid && moving && Number.isInteger(remaining) && remaining >= 0
+      ? (remaining === 0 ? 'Endlage erwartet' : (latest.position === 'LÄUFT AUF' ? 'Offen in ' : 'Geschlossen in ') + remaining + ' s')
+      : (moving && fresh && latest.online===true && p===-1 ? 'Endlage zur Referenz anfahren' : '');
+  }
   function show(s) {
     if (!s || typeof s !== 'object') return;
     const valid = ['AUF','ZU','LÄUFT AUF','LÄUFT ZU','GESTOPPT'];
     latest = s;
+    receivedAt = Date.now();
     const pos = valid.includes(s.position) ? s.position : 'GESTOPPT';
     const period = Number(s.blinkPeriodMs || 1600);
     positionCard.style.setProperty('--jvs-blink-ms', Math.min(4000, Math.max(500, period)) + 'ms');
     renderSignal();
+    renderEstimate();
     positionText.classList.toggle('jvs-state-long', pos === 'GESTOPPT');
     positionText.classList.toggle('jvs-state-moving', pos.startsWith('LÄUFT '));
     positionText.textContent = pos.replace('LÄUFT ', 'LÄUFT\n');
@@ -119,7 +142,7 @@
   }));
   show(initial);
   // Auch wenn die mobile Verbindung unterbrochen wird, endet die Darstellung rechtzeitig.
-  setInterval(renderSignal, 1000);
+  setInterval(() => { renderSignal(); renderEstimate(); }, 250);
   // HTML-SDK erhält Status-Updates über diese Funktion.
   window.handleMessage = function (msg) {
     try { show(typeof msg === 'string' ? JSON.parse(msg) : msg); }
