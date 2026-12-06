@@ -122,6 +122,58 @@ class JVSchiebetor extends IPSModule
         $this->Refresh();
     }
 
+
+    // Display-only estimate. No motor control. Fixed soft-run model:
+    // linear ramps from/to zero speed; actual controller speed is not measured.
+    private function EstimateDistance(float $t, float $total): float
+    {
+        $t = max(0.0, min($total, $t));
+        $area = $total - 3.5;
+        if ($t < 2.0) return $t * $t / 4.0 / $area;
+        if ($t <= $total - 5.0) return ($t - 1.0) / $area;
+        return 1.0 - ($total - $t) ** 2 / 10.0 / $area;
+    }
+
+    private function Estimate(string $state, bool $online): array
+    {
+        $now = microtime(true);
+        $e = json_decode($this->GetBuffer('PositionEstimate'), true);
+        if (!is_array($e)) $e = [];
+        $old = $e['state'] ?? '';
+        $p = (float)($e['p'] ?? -1);
+        $moving = in_array($state, ['LÄUFT AUF', 'LÄUFT ZU'], true);
+        if (!$online || ($e && ($now < $e['last'] || ($now - $e['last'] > 5 && in_array($old, ['LÄUFT AUF','LÄUFT ZU'], true))))) {
+            $p = -1;
+            $e = [];
+            $old = '';
+        }
+        // Integrate previous direction up to the observation instant.
+        if ($online && $p >= 0 && in_array($old, ['LÄUFT AUF','LÄUFT ZU'], true)) {
+            $total = $old === 'LÄUFT AUF' ? 32.5 : 43.5;
+            $elapsed = max(0.0, $now - (float)$e['at']);
+            $duration = (float)$e['duration'];
+            $fraction = $this->EstimateDistance($elapsed * $total / $duration, $total);
+            $p = (float)$e['anchor'] + ($old === 'LÄUFT AUF' ? -1 : 1) * (float)$e['distance'] * $fraction;
+            $p = max(0.0, min(100.0, $p));
+        }
+        if ($online && ($state === 'AUF' || $state === 'ZU')) $p = $state === 'AUF' ? 0.0 : 100.0;
+        if (!$online) $p = -1;
+        if ($old !== $state || !$e) {
+            $distance = $p < 0 ? 0.0 : ($state === 'LÄUFT AUF' ? $p : 100.0 - $p);
+            $total = $state === 'LÄUFT AUF' ? 32.5 : 43.5;
+            // Partial trips have a fresh acceleration and deceleration; scaled approximation.
+            $duration = max(0.1, 7.0 + ($total - 7.0) * $distance / 100.0);
+            $e = ['at'=>$now,'anchor'=>$p,'distance'=>$distance,'duration'=>$duration];
+        }
+        $e['state'] = $state;
+        $e['last'] = $now;
+        $e['p'] = $p;
+        $this->SetBuffer('PositionEstimate', json_encode($e));
+        $percent = $p < 0 ? -1 : ($state === 'AUF' ? 0 : ($state === 'ZU' ? 100 : max(1,min(99,(int)round($p)))));
+        $remaining = $moving && $p >= 0 ? max(0,(int)ceil($e['duration'] - ($now - $e['at']))) : -1;
+        return ['positionPercent'=>$percent,'positionRemaining'=>$remaining,'positionEstimateUntil'=>$moving ? time()+4 : 0];
+    }
+
     private function Snapshot(): array
     {
         $openId = $this->ReadPropertyInteger('EndOpenVariable');
@@ -176,7 +228,8 @@ class JVSchiebetor extends IPSModule
             'LÄUFT ZU' => 3,
             default => 0
         };
-        return [
+        $estimate = $this->Estimate($state, $online && $validEnds && !($open && $close));
+        return array_merge($estimate, [
             'enabled' => $enabled,
             'online' => $online,
             'ready' => $ready,
@@ -185,7 +238,7 @@ class JVSchiebetor extends IPSModule
             'blinkPeriodMs' => 1600,
             'warning' => $warning,
             'source' => 'JVSchiebetor'
-        ];
+        ]);
     }
 
     public function Refresh(): void
