@@ -1,0 +1,74 @@
+{
+  "elements": [
+    {
+      "type": "Label",
+      "caption": "Schiebetor – eigenständige HTML-Kachel im Design des Garagentors. Keine Prozentanzeige. Bestehende AUF/STOP/ZU-Skripte bleiben maßgeblich."
+    },
+    {
+      "type": "CheckBox",
+      "name": "EnableControl",
+      "caption": "Bedienung freigeben – erst nach Prüfung der ID-Zuordnung"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "OnlineVariable",
+      "caption": "Shelly online (Bool-Variable)"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "EndOpenVariable",
+      "caption": "Endlage AUF (Bool-Variable)"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "EndCloseVariable",
+      "caption": "Endlage ZU (Bool-Variable)"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "RelayOpenVariable",
+      "caption": "Shelly O1 AUF (Bool-Variable)"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "RelayCloseVariable",
+      "caption": "Shelly O2 ZU (Bool-Variable)"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "RelayStopVariable",
+      "caption": "Shelly O3 STOP (Bool-Variable)"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "ScriptOpen",
+      "caption": "Bestehendes AUF-Skript"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "ScriptStop",
+      "caption": "Bestehendes STOP-Skript"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "ScriptClose",
+      "caption": "Bestehendes ZU-Skript"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "MovementTimeoutSeconds",
+      "caption": "Maximaldauer für geschätzte Fahrt (Sekunden)"
+    },
+    {
+      "type": "Label",
+      "caption": "Die Fahrt wird aus Endlagen und Relaisimpulsen abgeleitet. Ohne separate Laufmeldung ist sie nicht sicher bestätigt."
+    }
+  ],
+  "actions": [
+    {
+      "type": "Button",
+      "caption": "Status neu einlesen (keine Bewegung)",
+      "onClick": "JVS_Refresh($id);"
+    }
+  ]
+}

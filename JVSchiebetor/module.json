@@ -1,0 +1,13 @@
+{
+  "id": "{A2D8B114-F2C9-4EE1-94C6-6ED8977EB92A}",
+  "name": "JVSchiebetor",
+  "type": 3,
+  "vendor": "JV",
+  "aliases": [
+    "JV Schiebetor (HTML-Kachel)"
+  ],
+  "parentRequirements": [],
+  "childRequirements": [],
+  "implemented": [],
+  "prefix": "JVS"
+}

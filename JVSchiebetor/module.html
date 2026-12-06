@@ -1,0 +1,129 @@
+<!-- JVSaragentor: HTML-SDK-Kachel. Keine externen Ressourcen. -->
+<style>
+#jvs-root { box-sizing:border-box; width:100%; height:100%; min-height:min(84dvh,1000px); padding:6px; background:#e9e9e9; color:#080808; font:16px Arial,Helvetica,sans-serif }
+#jvs-root *,#jvs-root *::before,#jvs-root *::after {box-sizing:border-box}
+#jvs-root .jvs-grid {display:grid; width:100%; height:100%; grid-template-columns:minmax(0,2.1fr) minmax(0,1fr); grid-template-rows:minmax(0,1fr) minmax(0,.37fr) minmax(0,1fr); gap:10px}
+#jvs-root .jvs-card {container-type:size;background:#fff; box-shadow:0 1px 5px #0002; border-radius:6px; position:relative; min-width:0; min-height:0; overflow:hidden}
+#jvs-root .jvs-label {position:absolute; top:4%;left:7%; font-size:clamp(16px,2.1vw,29px);font-weight:400;z-index:1;pointer-events:none}
+/* iOS/WebKit: native buttons must not determine icon position via flex or
+   intrinsic SVG size. The button and SVG viewport are independently fixed
+   to the card. The SVG viewBox keeps the circle square at any tile size. */
+#jvs-root .jvs-control {position:absolute;inset:0;width:100%;height:100%;border:0;background:none;margin:0;padding:0;display:block;-webkit-appearance:none;appearance:none;touch-action:manipulation;cursor:pointer}
+#jvs-root .jvs-control .jvs-icon {position:absolute;display:block;left:9%;top:12%;width:82%;height:82%;max-width:none;max-height:none;pointer-events:none;overflow:visible;transform-origin:50% 50%}
+#jvs-root .jvs-icon-bg {fill:#00c8ad;stroke:none}
+#jvs-root .jvs-icon-mark {stroke:#fff;stroke-width:7;stroke-linecap:round;stroke-linejoin:round;fill:none}
+#jvs-root .jvs-stop .jvs-icon {left:30.65%;top:22%;width:38.7%;height:68%}
+#jvs-root .jvs-stop .jvs-icon-mark {stroke-width:5}
+#jvs-root .jvs-control:focus-visible {outline:4px solid #1467aa;outline-offset:-6px}
+#jvs-root .jvs-control:active .jvs-icon {transform:scale(.97)}
+#jvs-root .jvs-control:disabled {opacity:.45;cursor:not-allowed}
+#jvs-root .jvs-position {grid-column:2;grid-row:1/4;display:flex;align-items:center;justify-content:center;text-align:center;container-type:inline-size;transition:background-color .15s ease;background:#fff}
+/* Sanfte, kontrastreiche Statusbeleuchtung – keine aggressiven Stroboskopblitze. */
+#jvs-root .jvs-position.jvs-green {background:#9de1ba;box-shadow:0 0 13px #68bb8b88}
+#jvs-root .jvs-position.jvs-red {background:#efaaa7;box-shadow:0 0 13px #dc777788}
+#jvs-root .jvs-position.jvs-yellow-flash {animation:jvs-yellow var(--jvs-blink-ms,1600ms) ease-in-out infinite}
+#jvs-root .jvs-position.jvs-red-flash {animation:jvs-red var(--jvs-blink-ms,1600ms) ease-in-out infinite}
+@keyframes jvs-yellow {0%,100%{background:#faedbf;box-shadow:0 0 5px #eed08c33}50%{background:#f1c76b;box-shadow:0 0 15px #e7ba6199}}
+@keyframes jvs-red {0%,100%{background:#f9d5d0;box-shadow:0 0 5px #e9a5a133}50%{background:#ec9992;box-shadow:0 0 15px #dc777799}}
+@media (prefers-reduced-motion: reduce) {#jvs-root .jvs-position.jvs-yellow-flash {animation:none;background:#f3d893}#jvs-root .jvs-position.jvs-red-flash{animation:none;background:#efaaa7}}
+
+#jvs-root .jvs-position .jvs-label {left:10%;top:2%;font-size:clamp(15px,11cqw,27px)}
+/* Status-Text füllt nur die verfügbare Breite der rechten Spalte, nie darüber hinaus.
+   Insbesondere GESTOPPT bleibt auf schmalen Smartphones vollständig lesbar. */
+#jvs-root .jvs-state {width:100%;min-width:0;flex:0 1 100%;white-space:pre-line;overflow-wrap:normal;word-break:normal;text-align:center;font-size:clamp(18px,22cqw,96px);line-height:1.12;padding:0 3%}
+#jvs-root .jvs-state.jvs-state-long {white-space:nowrap;font-size:min(15cqw,54px)}
+#jvs-root .jvs-state.jvs-state-moving {white-space:pre-line;font-size:min(20cqw,70px)}
+#jvs-root .jvs-footer {position:absolute;bottom:3%;left:5%;right:5%;display:flex;flex-direction:column;align-items:stretch;gap:4px;max-height:36%;overflow:hidden;pointer-events:none}
+#jvs-root .jvs-note {font-size:clamp(10px,4.2cqw,16px);line-height:1.2;color:#a22;max-height:3.6em;overflow:hidden;overflow-wrap:anywhere}
+#jvs-root .jvs-note:empty {display:none}
+
+
+
+/* Smartphone: reserve space for the host app header, tile title and outer margins.
+   Explicit height also caps the grid if the host offers a taller container. */
+@media(max-width:600px) and (orientation:portrait){#jvs-root {height:85vh;min-height:85vh;max-height:85vh;height:85dvh;min-height:85dvh;max-height:85dvh}}
+@media(max-width:500px){#jvs-root {padding:3px}#jvs-root .jvs-grid {gap:7px}#jvs-root .jvs-label{font-size:clamp(13px,3.3vw,21px)}}
+</style>
+<div id="jvs-root">
+  <div class="jvs-grid">
+    <div class="jvs-card" style="grid-column:1;grid-row:1"><div class="jvs-label">AUF</div>
+      <button type="button" class="jvs-control" data-jvs-command="AUF" aria-label="Schiebetor öffnen" disabled>
+        <svg class="jvs-icon" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false"><circle class="jvs-icon-bg" cx="50" cy="50" r="50"/><g class="jvs-icon-mark" transform="translate(19 19) scale(0.62)"><path d="M50 88V12M14 48 50 12 86 48"/></g></svg>
+      </button>
+    </div>
+    <div class="jvs-card jvs-stop" style="grid-column:1;grid-row:2"><div class="jvs-label">STOP</div>
+      <button type="button" class="jvs-control" data-jvs-command="STOP" aria-label="Schiebetor stoppen" disabled>
+        <svg class="jvs-icon" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false"><circle class="jvs-icon-bg" cx="50" cy="50" r="50"/><g class="jvs-icon-mark" transform="translate(18.5 18.5) scale(0.63)"><circle cx="50" cy="50" r="38"/><rect x="35" y="35" width="30" height="30" rx="1"/></g></svg>
+      </button>
+    </div>
+    <div class="jvs-card" style="grid-column:1;grid-row:3"><div class="jvs-label">ZU</div>
+      <button type="button" class="jvs-control" data-jvs-command="ZU" aria-label="Schiebetor schließen" disabled>
+        <svg class="jvs-icon" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false"><circle class="jvs-icon-bg" cx="50" cy="50" r="50"/><g class="jvs-icon-mark" transform="translate(19 19) scale(0.62)"><path d="M50 12V88M14 52 50 88 86 52"/></g></svg>
+      </button>
+    </div>
+    <div class="jvs-card jvs-position"><div class="jvs-label">Position</div>
+      <div class="jvs-state" role="status" aria-live="polite">GESTOPPT</div>
+      <div class="jvs-footer">
+        <div class="jvs-note"></div>
+
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  const root = document.getElementById('jvs-root');
+  if (!root) return;
+  const buttons = root.querySelectorAll('[data-jvs-command]');
+  const initial = __JVS_INITIAL__;
+  let ready = false;
+  let latest = null;
+  let shownSignal = -1;
+  const positionCard = root.querySelector('.jvs-position');
+  const positionText = root.querySelector('.jvs-state');
+
+  const effectClasses = ['jvs-yellow-flash','jvs-green','jvs-red-flash','jvs-red'];
+  function renderSignal() {
+    if (!latest) return;
+    let sig = Number(latest.signal || 0);
+    if (sig < 0 || sig > 4 || !Number.isFinite(sig) || latest.online !== true) sig = 0;
+    if (shownSignal !== sig) {
+      positionCard.classList.remove(...effectClasses);
+      if (sig > 0) positionCard.classList.add(effectClasses[sig - 1]);
+      shownSignal = sig;
+    }
+  }
+  function show(s) {
+    if (!s || typeof s !== 'object') return;
+    const valid = ['AUF','ZU','LÄUFT AUF','LÄUFT ZU','GESTOPPT'];
+    latest = s;
+    const pos = valid.includes(s.position) ? s.position : 'GESTOPPT';
+    const period = Number(s.blinkPeriodMs || 1600);
+    positionCard.style.setProperty('--jvs-blink-ms', Math.min(4000, Math.max(500, period)) + 'ms');
+    renderSignal();
+    positionText.classList.toggle('jvs-state-long', pos === 'GESTOPPT');
+    positionText.classList.toggle('jvs-state-moving', pos.startsWith('LÄUFT '));
+    positionText.textContent = pos.replace('LÄUFT ', 'LÄUFT\n');
+    ready = s.enabled === true && s.online === true && s.ready === true;
+    const canStop = s.enabled === true && s.online === true;
+    const info = !s.enabled ? 'TESTMODUS – Befehle gesperrt' :
+      !s.online ? 'Shelly OFFLINE – Befehle gesperrt' : (s.warning || (!s.ready && s.transientWait !== true ? 'Konfiguration prüfen – Befehle gesperrt' : ''));
+    root.querySelector('.jvs-note').textContent = info;
+    buttons.forEach(b => { b.disabled = (b.dataset.jvsCommand === 'STOP') ? !canStop : !ready; });
+  }
+  buttons.forEach(b => b.addEventListener('click', () => {
+    if (b.disabled || typeof requestAction !== 'function') return;
+    // Der Server prüft die Freigabe und Endlagen nochmals.
+    requestAction('Command', b.dataset.jvsCommand);
+  }));
+  show(initial);
+  // Auch wenn die mobile Verbindung unterbrochen wird, endet die Darstellung rechtzeitig.
+  setInterval(renderSignal, 1000);
+  // HTML-SDK erhält Status-Updates über diese Funktion.
+  window.handleMessage = function (msg) {
+    try { show(typeof msg === 'string' ? JSON.parse(msg) : msg); }
+    catch (e) { console.error('JVSaragentor: Statusnachricht ungültig', e); }
+  };
+})();
+</script>
