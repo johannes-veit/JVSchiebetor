@@ -55,6 +55,7 @@ class JVSchiebetor extends IPSModule
             if ($this->BoolVarExists($id)) $relayMemory[$id] = (bool)GetValue($id);
         }
         $this->WriteAttributeString('RelayMemory', json_encode($relayMemory));
+        $this->SetBuffer('PositionEstimate', '');
         $this->Refresh();
     }
 
@@ -228,7 +229,7 @@ class JVSchiebetor extends IPSModule
             'LÄUFT ZU' => 3,
             default => 0
         };
-        $estimate = $this->Estimate($state, $online && $validEnds && !($open && $close));
+        $estimate = $this->Estimate($state, $online && $validEnds && !($open && $close) && $warning !== 'Keine Endlage erkannt – Fahrtstatus unbekannt');
         return array_merge($estimate, [
             'enabled' => $enabled,
             'online' => $online,
