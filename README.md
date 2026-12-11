@@ -60,3 +60,7 @@ Kompakte Lichtgitter-Zeile ohne zusätzliche SW3-/Warnleuchten-Beschreibung. Der
 ## Version 0.2.2 / Build 5
 
 Die Warnleuchten-Laufzeit wird ausschließlich in Symcon (`WARNING_LAMP_SECONDS = 300`) festgelegt und bei jeder manuellen Aktivierung als `Switch.Set`-Parameter `toggle_after` an das fest zugeordnete Warnleuchtengerät übergeben. Shelly O1: Detached, Start AUS, Auto-ON AUS, Auto-OFF AUS. Der einmalige Gerätetimer läuft unabhängig von der Netzwerkverbindung weiter. Countdown und 3 s Anzeigenachlauf bleiben unverändert. Keine automatische Änderung der Shelly-Konfiguration, keine Änderung an Torbefehlen, GPS oder Sicherheitskreisen.
+
+## Version 0.2.3 / Build 6
+
+Positionsschätzung aus SW1/SW2, unabhängig von Funk, LCN, Symcon oder Tastenfeld. Nominale Vollfahrt AUF 32,5 s / ZU 43,5 s; 2 s / 5 s Rampen. Physische Endlagen kalibrieren 0/100 %, auch bei kurz nachlaufender Fahrmeldung. Zwischenstopp und Richtungswechsel integrieren bis zur tatsächlichen Statusänderung; kurze Teilfahrten mit angenähertem Dreiecksprofil. Fehlende/inkonsistente Rückmeldung oder Beobachtungslücke >5 s verwirft die ungesicherte Schätzung bis zur neuen Endlagenreferenz. Kein neuer Freigabeschalter, keine Änderung der Fahrbefehle, GPS oder Warnleuchte. Für C1 Kurz=STOP bei Fahrt siehe JVGaragentor 1.2.26. Test: php tests/position_sim.php (reine Simulation).

@@ -113,55 +113,85 @@ class JVSchiebetor extends IPSModule
     }
 
 
-    // Display-only estimate. No motor control. Fixed soft-run model:
-    // linear ramps from/to zero speed; actual controller speed is not measured.
-    private function EstimateDistance(float $t, float $total): float
+    // Display-only estimate from actual direction and physical end switches.
+    // Fixed nominal full-travel times; no position estimate controls the motor.
+    protected function EstimateNow(): float
     {
-        $t = max(0.0, min($total, $t));
-        $area = $total - 3.5;
-        if ($t < 2.0) return $t * $t / 4.0 / $area;
-        if ($t <= $total - 5.0) return ($t - 1.0) / $area;
-        return 1.0 - ($total - $t) ** 2 / 10.0 / $area;
+        return microtime(true);
     }
 
-    private function Estimate(string $state, bool $online): array
+    private function EstimateProfile(float $distance, float $total): array
     {
-        $now = microtime(true);
+        $units = max(0.0, min(100.0, $distance)) / 100.0 * ($total - 3.5);
+        // Full ramp lengths 2 s / 5 s; short trips use a triangular approximation.
+        $factor = min(1.0, sqrt($units / 3.5));
+        $accel = 2.0 * $factor;
+        $decel = 5.0 * $factor;
+        $cruise = max(0.0, $units - 3.5);
+        return ['accel'=>$accel,'decel'=>$decel,'cruise'=>$cruise,
+            'speed'=>$factor,'units'=>$units,'duration'=>$accel+$cruise+$decel];
+    }
+
+    private function EstimateDistance(float $elapsed, array $profile): float
+    {
+        $units = (float)$profile['units'];
+        if ($units <= 0.0) return 0.0;
+        $t = max(0.0, min((float)$profile['duration'], $elapsed));
+        $a = (float)$profile['accel'];
+        $c = (float)$profile['cruise'];
+        $d = (float)$profile['decel'];
+        $v = (float)$profile['speed'];
+        if ($t < $a) return $v * $t * $t / (2.0 * $a) / $units;
+        if ($t <= $a + $c) return $v * ($t - $a / 2.0) / $units;
+        return max(0.0, min(1.0, 1.0 - $v * ($profile['duration'] - $t) ** 2 / (2.0 * $d * $units)));
+    }
+
+    private function Estimate(string $state, bool $valid, bool $open, bool $close): array
+    {
+        $now = $this->EstimateNow();
         $e = json_decode($this->GetBuffer('PositionEstimate'), true);
-        if (!is_array($e)) $e = [];
+        if (!is_array($e) || !isset($e['last'], $e['state'], $e['p'], $e['profile']) ||
+            ($e['last'] > $now) || ($now - (float)$e['last'] > 5.0)) $e = [];
+        if (!$valid || ($open && $close)) {
+            $this->SetBuffer('PositionEstimate', '');
+            return ['positionPercent'=>-1,'positionRemaining'=>-1,'positionEstimateUntil'=>0];
+        }
         $old = $e['state'] ?? '';
         $p = (float)($e['p'] ?? -1);
-        $moving = in_array($state, ['LÄUFT AUF', 'LÄUFT ZU'], true);
-        if (!$online || ($e && ($now < $e['last'] || ($now - $e['last'] > 5 && in_array($old, ['LÄUFT AUF','LÄUFT ZU'], true))))) {
-            $p = -1;
-            $e = [];
-            $old = '';
+        $motionStates = ['LÄUFT AUF','LÄUFT ZU'];
+        if ($p >= 0.0 && in_array($old, $motionStates, true)) {
+            $fraction = $this->EstimateDistance($now - (float)$e['at'], $e['profile']);
+            $p = max(0.0, min(100.0, (float)$e['anchor'] +
+                ($old === 'LÄUFT AUF' ? -1.0 : 1.0) * (float)$e['distance'] * $fraction));
         }
-        // Integrate previous direction up to the observation instant.
-        if ($online && $p >= 0 && in_array($old, ['LÄUFT AUF','LÄUFT ZU'], true)) {
-            $total = $old === 'LÄUFT AUF' ? 32.5 : 43.5;
-            $elapsed = max(0.0, $now - (float)$e['at']);
-            $duration = (float)$e['duration'];
-            $fraction = $this->EstimateDistance($elapsed * $total / $duration, $total);
-            $p = (float)$e['anchor'] + ($old === 'LÄUFT AUF' ? -1 : 1) * (float)$e['distance'] * $fraction;
-            $p = max(0.0, min(100.0, $p));
+
+        // Target end switch is the absolute calibration even if the drive relay
+        // remains energized briefly. At departure, use the known end as anchor.
+        if (($open && $state !== 'LÄUFT ZU') || ($close && $state !== 'LÄUFT AUF')) {
+            $p = $open ? 0.0 : 100.0;
+            $state = $open ? 'AUF' : 'ZU';
         }
-        if ($online && ($state === 'AUF' || $state === 'ZU')) $p = $state === 'AUF' ? 0.0 : 100.0;
-        if (!$online) $p = -1;
+        $moving = in_array($state, $motionStates, true);
+        if ($moving && $old !== $state &&
+            (($state === 'LÄUFT AUF' && $close) || ($state === 'LÄUFT ZU' && $open))) {
+            $p = $close ? 100.0 : 0.0;
+        }
         if ($old !== $state || !$e) {
-            $distance = $p < 0 ? 0.0 : ($state === 'LÄUFT AUF' ? $p : 100.0 - $p);
+            $distance = !$moving || $p < 0.0 ? 0.0 : ($state === 'LÄUFT AUF' ? $p : 100.0 - $p);
             $total = $state === 'LÄUFT AUF' ? 32.5 : 43.5;
-            // Partial trips have a fresh acceleration and deceleration; scaled approximation.
-            $duration = max(0.1, 7.0 + ($total - 7.0) * $distance / 100.0);
-            $e = ['at'=>$now,'anchor'=>$p,'distance'=>$distance,'duration'=>$duration];
+            $e = ['at'=>$now,'anchor'=>$p,'distance'=>$distance,
+                'profile'=>$this->EstimateProfile($distance, $total)];
         }
         $e['state'] = $state;
         $e['last'] = $now;
         $e['p'] = $p;
         $this->SetBuffer('PositionEstimate', json_encode($e));
-        $percent = $p < 0 ? -1 : ($state === 'AUF' ? 0 : ($state === 'ZU' ? 100 : max(1,min(99,(int)round($p)))));
-        $remaining = $moving && $p >= 0 ? max(0,(int)ceil($e['duration'] - ($now - $e['at']))) : -1;
-        return ['positionPercent'=>$percent,'positionRemaining'=>$remaining,'positionEstimateUntil'=>$moving ? time()+4 : 0];
+        // Exact 0/100 only while the matching physical end is confirmed.
+        $percent = $open ? 0 : ($close ? 100 : ($p < 0 ? -1 : max(1,min(99,(int)round($p)))));
+        $remaining = $moving && $p >= 0.0 ?
+            max(0,(int)ceil((float)$e['profile']['duration'] - ($now - (float)$e['at']))) : -1;
+        return ['positionPercent'=>$percent,'positionRemaining'=>$remaining,
+            'positionEstimateUntil'=>in_array($state, $motionStates, true) ? time()+4 : 0];
     }
 
     private function Snapshot(): array
@@ -215,7 +245,8 @@ class JVSchiebetor extends IPSModule
             'LÄUFT ZU' => 3,
             default => 0
         };
-        $estimate = $this->Estimate($state, $positionValid);
+        $estimate = $this->Estimate($state, $positionValid, $open, $close);
+        if ($moving && $positionValid) $estimate['positionEstimateUntil'] = $now + 4;
         return array_merge($estimate, $this->LampSnapshot(), [
             'enabled' => $enabled,
             'online' => $online,
@@ -223,7 +254,7 @@ class JVSchiebetor extends IPSModule
             'position' => $state,
             'signal' => $positionValid ? $signal : 0,
             'positionKnown' => $positionValid,
-            'heartbeat' => time(),
+            'heartbeat' => ($moving || $this->ReadAttributeInteger('LampUntil') + 3 > $now) ? $now : intdiv($now, 10) * 10,
             'blinkPeriodMs' => 1600,
             'warning' => $warning,
             'source' => 'JVSchiebetor'
@@ -325,7 +356,7 @@ class JVSchiebetor extends IPSModule
             $this->UpdateVisualizationValue($data);
         }
         $moving = in_array($snapshot['position'], ['LÄUFT AUF', 'LÄUFT ZU'], true);
-        $this->SetTimerInterval('Watchdog', ($moving || $snapshot['lampPhase'] !== 'idle') ? 1000 : 15000);
+        $this->SetTimerInterval('Watchdog', ($moving || $snapshot['lampPhase'] !== 'idle') ? 1000 : 2000);
     }
 
     public function RequestAction($Ident, $Value)
