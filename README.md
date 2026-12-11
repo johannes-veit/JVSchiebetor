@@ -1,6 +1,6 @@
 # JVSchiebetor – Einzelkachel für IP-Symcon 9.0
 
-Eigenständiges HTML-SDK-Modul für das vorhandene **Schiebetor**, mit der bewährten Oberfläche von [JVGaragentor](https://github.com/johannes-veit/JVGaragentor): **AUF**, **STOP**, **ZU** und rechts eine farbige Zustandsfläche (grün offen, rot geschlossen, gelb pulsierend öffnend, rot pulsierend schließend). **Keine Prozent- und keine Restzeit-Anzeige.**
+Eigenständiges HTML-SDK-Modul für das vorhandene **Schiebetor**, mit der bewährten Oberfläche von [JVGaragentor](https://github.com/johannes-veit/JVGaragentor): **AUF**, **STOP**, **ZU** und rechts eine farbige Zustandsfläche (grün offen, rot geschlossen, gelb pulsierend öffnend, rot pulsierend schließend). Zeitbasierte Prozent- und Restzeitanzeige.
 
 ## Grundsätze
 
@@ -8,7 +8,7 @@ Eigenständiges HTML-SDK-Modul für das vorhandene **Schiebetor**, mit der bewä
 - Torbefehle ausschließlich über die bereits vorhandenen Symcon-Skripte, niemals direkt über Garagentor-/andere Shelly-Ausgänge.
 - **Bedienung standardmäßig gesperrt** (`EnableControl = false`); vor der Freigabe müssen alle Variablen/Skripte und tatsächlichen Zustände geprüft werden.
 - Reines Installieren, Konfigurieren, Initialisieren und Statuslesen lösen **keine Torfahrt, keine Push-Nachricht** aus.
-- Die Fahrtrichtung wird anhand von Endlagenwechseln und Schaltimpulsen **abgeleitet**. Ein Relaisimpuls ist kein sicherer Nachweis einer laufenden Torfahrt.
+- Die Fahrtrichtung wird ausschließlich aus den separaten Laufmeldungen SW1/SW2 ermittelt. Die Position bleibt eine Schätzung.
 
 ## Vorbelegte IDs (vor Aktivierung auf der SymBox überprüfen)
 
@@ -40,3 +40,15 @@ Diese Umstellung der Symcon-Konfiguration ist **nicht** Bestandteil der GitHub-V
 ## Stand
 
 Vorbereitete Erstversion. Die PHP/HTML-Logik muss auf der konkreten SymBox noch passiv geprüft werden. Keine physische Testfahrt durchgeführt.
+
+## Version 0.2.0 / Build 3 – Statusgerät und Warnleuchte
+
+| Funktion | Objekt-ID |
+|---|---:|
+| SW1 Fahrt AUF | 56511 |
+| SW2 Fahrt ZU | 32243 |
+| SW3 SKS OK | 47901 |
+| Erreichbarkeit | 20465 |
+| O1 Warnleuchte Rückmeldung | 17910 |
+
+Statusgerät #46468, LAN .94. Keine Änderungen an GPS, Fahrskripten oder Sicherheitskreisen. Bei SW3-Störung erscheint „Lichtgitter ignorieren“ als reine Warnleuchtenaktion; die Schutzfunktion bleibt aktiv. Notbetrieb 300 s, rot pulsierende Anzeige, 3 s Anzeigenachlauf, Rohstatus separat sichtbar. Keine automatische Verlängerung. Geräte-Timer unabhängig von Symcon. Freigabe der Warnleuchte standardmäßig AUS; erst nach physischer Prüfung, dass O1 ausschließlich die rote Leuchte steuert. Geräteseitige Konfiguration wird vor Aktivierung geprüft. Keine automatische Archivkonfiguration: die fünf Statusvariablen im Archiv aktivieren. Vor Freigabe tatsächliche Rückmeldungen, Timer, Neustart und Fehlerfall vor Ort prüfen.

@@ -2,7 +2,7 @@
   "elements": [
     {
       "type": "Label",
-      "caption": "Schiebetor – eigenständige HTML-Kachel im Design des Garagentors. Keine Prozentanzeige. Bestehende AUF/STOP/ZU-Skripte bleiben maßgeblich."
+      "caption": "Schiebetor mit tatsächlicher Fahrtrückmeldung, geschätzter Position und LIGI-Status. Bestehende Fahrskripte unverändert."
     },
     {
       "type": "CheckBox",
@@ -61,7 +61,36 @@
     },
     {
       "type": "Label",
-      "caption": "Die Fahrt wird aus Endlagen und Relaisimpulsen abgeleitet. Ohne separate Laufmeldung ist sie nicht sicher bestätigt."
+      "caption": "SW1/SW2 melden die Fahrtrichtung; Position bleibt zeitbasiert. SW3 ist keine Sicherheitsfreigabe."
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "MotionOpenVariable",
+      "caption": "SW1 Fahrt AUF"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "MotionCloseVariable",
+      "caption": "SW2 Fahrt ZU"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "FeedbackOnlineVariable",
+      "caption": "Status-Shelly online"
+    },
+    {
+      "type": "NumberSpinner",
+      "name": "LigiVariable",
+      "caption": "SW3 SKS OK"
+    },
+    {
+      "type": "CheckBox",
+      "name": "EnableWarningLamp",
+      "caption": "Notbetrieb-Warnleuchte freigeben – nur nach Prüfung: O1 ausschließlich rote Leuchte; keine Verbindung zu Sicherheitskreisen"
+    },
+    {
+      "type": "Label",
+      "caption": "O1 am Status-Shelly: Detached, Start AUS, Auto-ON AUS, Auto-OFF 300 s. Der Button schaltet nur die Warnleuchte; Schutz bleibt aktiv. SW3 bleibt separat sichtbar."
     }
   ],
   "actions": [

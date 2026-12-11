@@ -46,6 +46,22 @@
    Explicit height also caps the grid if the host offers a taller container. */
 @media(max-width:600px) and (orientation:portrait){#jvs-root {height:85vh;min-height:85vh;max-height:85vh;height:85dvh;min-height:85dvh;max-height:85dvh}}
 @media(max-width:500px){#jvs-root {padding:3px}#jvs-root .jvs-grid {gap:7px}#jvs-root .jvs-label{font-size:clamp(13px,3.3vw,21px)}}
+
+#jvs-root{display:flex;flex-direction:column;gap:7px}
+#jvs-root .jvs-grid{flex:1 1 0;min-height:0;height:auto}
+#jvs-root .jvs-ligi{flex:0 0 auto;background:#fff;border-radius:6px;padding:8px;display:grid;gap:5px;font-size:clamp(12px,2.4vw,16px)}
+#jvs-root .jvs-ligi-row{display:flex;align-items:center;gap:8px}
+#jvs-root .jvs-ligi-dot{width:15px;height:15px;border-radius:50%;background:#999;flex:none}
+#jvs-root .jvs-ligi[data-mode="ok"] .jvs-ligi-dot{background:#16954a}
+#jvs-root .jvs-ligi[data-mode="fault"] .jvs-ligi-dot{background:#ce2424}
+#jvs-root .jvs-ligi[data-mode="active"] .jvs-ligi-dot,#jvs-root .jvs-ligi[data-mode="after"] .jvs-ligi-dot{background:#ce2424;animation:jvs-ligi-red 1.6s ease-in-out infinite}
+@keyframes jvs-ligi-red{0%,100%{opacity:1}50%{opacity:.25}}
+@media(prefers-reduced-motion:reduce){#jvs-root .jvs-ligi-dot{animation:none!important}}
+#jvs-root .jvs-ligi-time{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:bold;color:#b11}
+#jvs-root .jvs-ligi button{border:1px solid #bbb;background:#f8f8f8;border-radius:5px;padding:7px;color:#111;font:inherit;cursor:pointer}
+#jvs-root .jvs-ligi button:disabled{opacity:.5;cursor:default}
+#jvs-root .jvs-ligi [hidden]{display:none!important}
+#jvs-root .jvs-ligi-detail{font-size:.85em;color:#555;overflow-wrap:anywhere}
 </style>
 <div id="jvs-root">
   <div class="jvs-grid">
@@ -74,6 +90,12 @@
       </div>
     </div>
   </div>
+  <div class="jvs-ligi" data-mode="unknown">
+    <div class="jvs-ligi-row"><span class="jvs-ligi-dot" aria-hidden="true"></span><span class="jvs-ligi-state">Lichtgitter – unbekannt</span><span class="jvs-ligi-time"></span></div>
+    <div class="jvs-ligi-detail"></div>
+    <button type="button" class="jvs-ligi-start" hidden disabled>Lichtgitter ignorieren</button>
+    <button type="button" class="jvs-ligi-stop" hidden disabled>Notbetrieb beenden</button>
+  </div>
 </div>
 <script>
 (function () {
@@ -92,6 +114,42 @@
   const percentText = root.querySelector('.jvs-percent');
   const etaText = root.querySelector('.jvs-eta');
   const effectClasses = ['jvs-yellow-flash','jvs-green','jvs-red-flash','jvs-red'];
+  const ligi = root.querySelector('.jvs-ligi');
+  const lampStart = root.querySelector('.jvs-ligi-start');
+  const lampStop = root.querySelector('.jvs-ligi-stop');
+  let actionAt = 0;
+  function renderLigi() {
+    if (!latest) return;
+    const fresh = Date.now()-receivedAt < 20000;
+    const raw = fresh ? latest.ligiRaw : 'unknown';
+    const phase = latest.lampPhase || 'idle';
+    const inWindow = phase === 'active' || phase === 'after';
+    const since = Math.max(0, Math.floor((Date.now()-receivedAt)/1000));
+    const remaining = Math.max(0, Number(latest.lampRemaining || 0)-since);
+    const mode = inWindow && fresh ? phase : raw;
+    ligi.dataset.mode = mode;
+    ligi.querySelector('.jvs-ligi-state').textContent = 'Lichtgitter – ' +
+      (mode === 'active' ? 'Notbetrieb' : mode === 'after' ? 'Nachlauf' : mode === 'ok' ? 'OK' : mode === 'fault' ? 'Unterbrochen / gestört' : 'Unbekannt');
+    ligi.querySelector('.jvs-ligi-time').textContent = mode === 'active' ?
+      String(Math.floor(remaining/60)).padStart(2,'0')+':'+String(remaining%60).padStart(2,'0') : '';
+    const lamp = fresh && typeof latest.lampOn === 'boolean' ? (latest.lampOn ? 'EIN' : 'AUS') : 'unbekannt';
+    const rawText = raw === 'ok' ? 'OK' : raw === 'fault' ? 'gestört' : 'unbekannt';
+    ligi.querySelector('.jvs-ligi-detail').textContent =
+      'SW3: '+rawText+' · Warnleuchte: '+lamp+' · Schutz bleibt aktiv' +
+      (latest.lampError ? ' · '+latest.lampError : '');
+    lampStart.hidden = !(raw === 'fault' && !inWindow);
+    lampStart.disabled = !fresh || !latest.lampEnabled || latest.lampOn !== false || Date.now()-actionAt < 2500;
+    lampStop.hidden = mode !== 'active';
+    lampStop.disabled = !fresh || !latest.lampEnabled || Date.now()-actionAt < 2500;
+  }
+  function lampAction(value) {
+    if (typeof requestAction !== 'function') return;
+    actionAt = Date.now();
+    renderLigi();
+    requestAction('WarningLamp', value);
+  }
+  lampStart.addEventListener('click',()=>{if(!lampStart.disabled)lampAction('start');});
+  lampStop.addEventListener('click',()=>{if(!lampStop.disabled)lampAction('stop');});
   function renderSignal() {
     if (!latest) return;
     let sig = Number(latest.signal || 0);
@@ -109,7 +167,7 @@
     const moving = latest.position === 'LÄUFT AUF' || latest.position === 'LÄUFT ZU';
     // Relative heartbeat avoids clock skew between SymBox and phone.
     const fresh = !moving || (Number(latest.positionEstimateUntil || 0)>0 && Date.now()-receivedAt<4000);
-    const valid = latest.online === true && fresh && Number.isInteger(p) && p >= 0 && p <= 100;
+    const valid = latest.online === true && latest.positionKnown === true && fresh && Number.isInteger(p) && p >= 0 && p <= 100;
     percentText.textContent = valid ? (p + ' %') : '– %';
     etaText.textContent = valid && moving && Number.isInteger(remaining) && remaining >= 0
       ? (remaining === 0 ? 'Endlage erwartet' : (latest.position === 'LÄUFT AUF' ? 'Offen in ' : 'Geschlossen in ') + remaining + ' s')
@@ -127,7 +185,9 @@
     renderEstimate();
     positionText.classList.toggle('jvs-state-long', pos === 'GESTOPPT');
     positionText.classList.toggle('jvs-state-moving', pos.startsWith('LÄUFT '));
-    positionText.textContent = pos.replace('LÄUFT ', 'LÄUFT\n');
+    positionText.textContent = s.positionKnown === false ? 'UNBEKANNT' : pos.replace('LÄUFT ', 'LÄUFT\n');
+    if(s.positionKnown === false)positionText.classList.add('jvs-state-long');
+    renderLigi();
     ready = s.enabled === true && s.online === true && s.ready === true;
     const canStop = s.enabled === true && s.online === true;
     const info = !s.enabled ? 'TESTMODUS – Befehle gesperrt' :
@@ -142,7 +202,7 @@
   }));
   show(initial);
   // Auch wenn die mobile Verbindung unterbrochen wird, endet die Darstellung rechtzeitig.
-  setInterval(() => { renderSignal(); renderEstimate(); }, 250);
+  setInterval(() => { renderSignal(); renderEstimate(); renderLigi(); }, 250);
   // HTML-SDK erhält Status-Updates über diese Funktion.
   window.handleMessage = function (msg) {
     try { show(typeof msg === 'string' ? JSON.parse(msg) : msg); }

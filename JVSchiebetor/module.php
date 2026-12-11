@@ -24,6 +24,13 @@ class JVSchiebetor extends IPSModule
         $this->RegisterPropertyInteger('ScriptStop', 29055);
         $this->RegisterPropertyInteger('ScriptClose', 26612);
         $this->RegisterPropertyInteger('MovementTimeoutSeconds', 90);
+        $this->RegisterPropertyInteger('MotionOpenVariable', 56511);
+        $this->RegisterPropertyInteger('MotionCloseVariable', 32243);
+        $this->RegisterPropertyInteger('FeedbackOnlineVariable', 20465);
+        $this->RegisterPropertyInteger('LigiVariable', 47901);
+        $this->RegisterPropertyBoolean('EnableWarningLamp', false);
+        $this->RegisterAttributeInteger('LampUntil', 0);
+        $this->RegisterAttributeString('LampError', '');
         $this->RegisterAttributeString('State', 'GESTOPPT');
         $this->RegisterAttributeInteger('MovementStarted', 0);
         $this->RegisterAttributeString('Observed', '[]');
@@ -43,10 +50,13 @@ class JVSchiebetor extends IPSModule
         }
         $observed = [];
         foreach (['OnlineVariable', 'EndOpenVariable', 'EndCloseVariable',
-                  'RelayOpenVariable', 'RelayCloseVariable', 'RelayStopVariable'] as $name) {
+                  'RelayOpenVariable', 'RelayCloseVariable', 'RelayStopVariable',
+                  'MotionOpenVariable', 'MotionCloseVariable', 'FeedbackOnlineVariable',
+                  'LigiVariable'] as $name) {
             $id = $this->ReadPropertyInteger($name);
             if ($id > 0 && IPS_VariableExists($id)) $observed[$id] = $id;
         }
+        if ($this->BoolVarExists(17910)) $observed[17910] = 17910;
         foreach ($observed as $id) $this->RegisterMessage($id, self::VM_UPDATE_ID);
         $this->WriteAttributeString('Observed', json_encode(array_values($observed)));
         $relayMemory = [];
@@ -98,28 +108,6 @@ class JVSchiebetor extends IPSModule
     {
         if ((int)$Message !== self::VM_UPDATE_ID) return;
         $id = (int)$SenderID;
-        $seen = json_decode($this->ReadAttributeString('RelayMemory'), true);
-        if (!is_array($seen)) $seen = [];
-        $map = [
-            $this->ReadPropertyInteger('RelayOpenVariable') => 'LÄUFT AUF',
-            $this->ReadPropertyInteger('RelayCloseVariable') => 'LÄUFT ZU',
-            $this->ReadPropertyInteger('RelayStopVariable') => 'GESTOPPT'
-        ];
-        if (isset($map[$id]) && $this->BoolVarExists($id)) {
-            $now = (bool)GetValue($id);
-            $key = (string)$id;
-            $before = array_key_exists($key, $seen) ? (bool)$seen[$key] : $now;
-            $seen[$key] = $now;
-            $this->WriteAttributeString('RelayMemory', json_encode($seen));
-            // Relaisflanken sind Statushinweise, keine sichere Bewegungsrückmeldung.
-            if ($map[$id] === 'GESTOPPT' && $before && !$now) {
-                $this->MarkMovement('GESTOPPT');
-            } elseif ($map[$id] === 'LÄUFT AUF' && !$before && $now) {
-                $this->MarkMovement('LÄUFT AUF');
-            } elseif ($map[$id] === 'LÄUFT ZU' && !$before && $now) {
-                $this->MarkMovement('LÄUFT ZU');
-            }
-        }
         $this->Refresh();
     }
 
@@ -186,39 +174,36 @@ class JVSchiebetor extends IPSModule
         $state = $this->ReadAttributeString('State');
         $started = $this->ReadAttributeInteger('MovementStarted');
         $warning = '';
-        if (!$validEnds) {
+        $feedback = $this->FeedbackOnline();
+        $upId = $this->ReadPropertyInteger('MotionOpenVariable');
+        $downId = $this->ReadPropertyInteger('MotionCloseVariable');
+        $motionValid = $feedback && $this->BoolVarExists($upId) && $this->BoolVarExists($downId);
+        $up = $motionValid && (bool)GetValue($upId);
+        $down = $motionValid && (bool)GetValue($downId);
+        $positionValid = $this->Online() && $validEnds && $motionValid && !($up && $down) && !($open && $close);
+        if (!$positionValid) {
             $state = 'GESTOPPT';
-            $warning = 'Endlagensignale fehlen oder sind ungültig';
-        } elseif ($open && $close) {
-            $state = 'GESTOPPT';
-            $warning = 'Fehler: beide Endlagen aktiv';
+            $warning = 'Fahrstatus unbekannt – Rückmeldungen prüfen';
+        } elseif ($up) {
+            $state = 'LÄUFT AUF';
+        } elseif ($down) {
+            $state = 'LÄUFT ZU';
         } elseif ($open) {
             $state = 'AUF';
         } elseif ($close) {
             $state = 'ZU';
-        } elseif ($state === 'ZU') {
-            // Endlage ZU verlassen – mögliche Öffnungsfahrt (auch über Funk).
-            $state = 'LÄUFT AUF';
-            $started = $now;
-        } elseif ($state === 'AUF') {
-            // Endlage AUF verlassen – mögliche Schließfahrt (auch über Funk).
-            $state = 'LÄUFT ZU';
-            $started = $now;
-        } elseif ($state !== 'LÄUFT AUF' && $state !== 'LÄUFT ZU') {
+        } else {
             $state = 'GESTOPPT';
         }
-        $timeout = max(10, min(600, $this->ReadPropertyInteger('MovementTimeoutSeconds')));
-        if (($state === 'LÄUFT AUF' || $state === 'LÄUFT ZU') && $started > 0 && $now - $started > $timeout) {
-            $state = 'GESTOPPT';
-            $warning = 'Keine Endlage erkannt – Fahrtstatus unbekannt';
+        $moving = in_array($state, ['LÄUFT AUF','LÄUFT ZU'], true);
+        if ($moving && ($state !== $this->ReadAttributeString('State') || $started === 0)) $started = $now;
+        if (!$moving) $started = 0;
+        if ($moving && $now - $started > max(10, min(600, $this->ReadPropertyInteger('MovementTimeoutSeconds')))) {
+            $warning = 'Laufmeldung länger als erwartet – Position unbekannt';
+            $positionValid = false;
         }
-        if (($state === 'LÄUFT AUF' || $state === 'LÄUFT ZU') && $started === 0) $started = $now;
-        if ($state === 'GESTOPPT' || $state === 'AUF' || $state === 'ZU') $started = 0;
         if ($state !== $this->ReadAttributeString('State')) $this->WriteAttributeString('State', $state);
         if ($started !== $this->ReadAttributeInteger('MovementStarted')) $this->WriteAttributeInteger('MovementStarted', $started);
-        if (($state === 'LÄUFT AUF' || $state === 'LÄUFT ZU') && !$warning) {
-            $warning = 'Fahrtrichtung abgeleitet – ohne separate Laufmeldung';
-        }
         $enabled = $this->ReadPropertyBoolean('EnableControl');
         $ready = $this->Ready();
         $online = $this->Online();
@@ -229,17 +214,106 @@ class JVSchiebetor extends IPSModule
             'LÄUFT ZU' => 3,
             default => 0
         };
-        $estimate = $this->Estimate($state, $online && $validEnds && !($open && $close) && $warning !== 'Keine Endlage erkannt – Fahrtstatus unbekannt');
-        return array_merge($estimate, [
+        $estimate = $this->Estimate($state, $positionValid);
+        return array_merge($estimate, $this->LampSnapshot(), [
             'enabled' => $enabled,
             'online' => $online,
             'ready' => $ready,
             'position' => $state,
-            'signal' => $validEnds && !($open && $close) ? $signal : 0,
+            'signal' => $positionValid ? $signal : 0,
+            'positionKnown' => $positionValid,
+            'heartbeat' => time(),
             'blinkPeriodMs' => 1600,
             'warning' => $warning,
             'source' => 'JVSchiebetor'
         ]);
+    }
+
+    private function FeedbackOnline(): bool
+    {
+        $id = $this->ReadPropertyInteger('FeedbackOnlineVariable');
+        return $this->BoolVarExists($id) && (bool)GetValue($id);
+    }
+
+    private function LampSnapshot(): array
+    {
+        $id = $this->ReadPropertyInteger('LigiVariable');
+        $online = $this->FeedbackOnline() && $this->BoolVarExists($id);
+        $raw = $online ? ((bool)GetValue($id) ? 'ok' : 'fault') : 'unknown';
+        $lamp = $this->FeedbackOnline() && $this->BoolVarExists(17910) ? (bool)GetValue(17910) : null;
+        $until = $this->ReadAttributeInteger('LampUntil');
+        $now = time();
+        $phase = $until > $now ? 'active' : ($until > 0 && $now < $until + 3 ? 'after' : 'idle');
+        return [
+            'ligiRaw' => $raw,
+            'lampOn' => $lamp,
+            'lampPhase' => $phase,
+            'lampRemaining' => $phase === 'active' ? max(0, $until - $now) : 0,
+            'lampEnabled' => $this->ReadPropertyBoolean('EnableWarningLamp') && $this->ReadPropertyBoolean('EnableControl'),
+            'lampError' => $this->ReadAttributeString('LampError')
+        ];
+    }
+
+    // Only the separately installed red warning lamp is supported.
+    // No motor command, protection circuit or CS320 configuration is changed.
+    // Fixed device identity; no configurable switching target.
+    private function LampRPC(string $method, array $params = []): array
+    {
+        $ch = curl_init('http://192.168.103.94/rpc');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => json_encode(['id'=>1,'method'=>$method,'params'=>(object)$params]),
+            CURLOPT_CONNECTTIMEOUT_MS => 700, CURLOPT_TIMEOUT_MS => 1500,
+            CURLOPT_FOLLOWLOCATION => false
+        ]);
+        $body = curl_exec($ch);
+        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        $data = json_decode((string)$body, true);
+        if ($status !== 200 || !is_array($data) || isset($data['error']) || !is_array($data['result'] ?? null)) {
+            throw new Exception('Warnleuchte: RPC nicht bestätigt');
+        }
+        return $data['result'];
+    }
+
+    private function WarningLamp(bool $start): void
+    {
+        if (!IPS_SemaphoreEnter('JVSchiebetorLamp_'.$this->InstanceID, 100)) return;
+        try {
+            $s = $this->LampSnapshot();
+            if (!$s['lampEnabled'] || !$this->FeedbackOnline() || $s['lampOn'] === null ||
+                IPS_GetParent(17910) !== 46468) throw new Exception('Warnleuchte nicht freigegeben oder Statusgerät offline');
+            $info = $this->LampRPC('Shelly.GetDeviceInfo');
+            if (($info['id'] ?? '') !== 'shellypro3-10521c3f66dc') throw new Exception('Falsches Warnleuchtengerät');
+            if ($start) {
+                if ($s['lampPhase'] !== 'idle' || $s['ligiRaw'] !== 'fault' || $s['lampOn'] !== false) return;
+                $config = $this->LampRPC('Switch.GetConfig', ['id'=>0]);
+                if (($config['in_mode'] ?? '') !== 'detached' || ($config['initial_state'] ?? '') !== 'off' ||
+                    ($config['auto_on'] ?? true) !== false || ($config['auto_off'] ?? false) !== true ||
+                    abs((float)($config['auto_off_delay'] ?? 0) - 300.0) > 0.1) {
+                    throw new Exception('O1: Detached, Start AUS, Auto-ON AUS, Auto-OFF 300 s erforderlich');
+                }
+                $status = $this->LampRPC('Switch.GetStatus', ['id'=>0]);
+                if (($status['output'] ?? null) !== false) throw new Exception('Warnleuchte bereits aktiv oder Zustand unbekannt');
+                // Reserve the entire window before the single request; no retry on timeout.
+                $this->WriteAttributeInteger('LampUntil', time()+300);
+                $this->LampRPC('Switch.Set', ['id'=>0,'on'=>true,'toggle_after'=>300]);
+                IPS_LogMessage('JVSchiebetor', 'Notbetrieb: rote Warnleuchte angefordert (300 s)');
+            } else {
+                if ($s['lampPhase'] !== 'active') return;
+                $this->LampRPC('Switch.Set', ['id'=>0,'on'=>false]);
+                $this->WriteAttributeInteger('LampUntil', time());
+                IPS_LogMessage('JVSchiebetor', 'Notbetrieb: Warnleuchte vorzeitig beendet');
+            }
+            $this->WriteAttributeString('LampError', '');
+        } catch (Throwable $e) {
+            $this->WriteAttributeString('LampError', $e->getMessage());
+            IPS_LogMessage('JVSchiebetor', $e->getMessage());
+        } finally {
+            IPS_SemaphoreLeave('JVSchiebetorLamp_'.$this->InstanceID);
+            $this->Refresh();
+        }
     }
 
     public function Refresh(): void
@@ -251,11 +325,16 @@ class JVSchiebetor extends IPSModule
             $this->UpdateVisualizationValue($data);
         }
         $moving = in_array($snapshot['position'], ['LÄUFT AUF', 'LÄUFT ZU'], true);
-        $this->SetTimerInterval('Watchdog', $moving ? 1000 : 15000);
+        $this->SetTimerInterval('Watchdog', ($moving || $snapshot['lampPhase'] !== 'idle') ? 1000 : 15000);
     }
 
     public function RequestAction($Ident, $Value)
     {
+        if ($Ident === 'WarningLamp') {
+            if ($Value !== 'start' && $Value !== 'stop') throw new Exception('Unbekannte Warnleuchtenaktion');
+            $this->WarningLamp($Value === 'start');
+            return;
+        }
         if ($Ident !== 'Command') throw new Exception('Unbekannte Aktion');
         $command = (string)$Value;
         $scripts = [
