@@ -64,3 +64,7 @@ Die Warnleuchten-Laufzeit wird ausschließlich in Symcon (`WARNING_LAMP_SECONDS 
 ## Version 0.2.3 / Build 6
 
 Positionsschätzung aus SW1/SW2, unabhängig von Funk, LCN, Symcon oder Tastenfeld. Nominale Vollfahrt AUF 32,5 s / ZU 43,5 s; 2 s / 5 s Rampen. Physische Endlagen kalibrieren 0/100 %, auch bei kurz nachlaufender Fahrmeldung. Zwischenstopp und Richtungswechsel integrieren bis zur tatsächlichen Statusänderung; kurze Teilfahrten mit angenähertem Dreiecksprofil. Fehlende/inkonsistente Rückmeldung oder Beobachtungslücke >5 s verwirft die ungesicherte Schätzung bis zur neuen Endlagenreferenz. Kein neuer Freigabeschalter, keine Änderung der Fahrbefehle, GPS oder Warnleuchte. Für C1 Kurz=STOP bei Fahrt siehe JVGaragentor 1.2.26. Test: php tests/position_sim.php (reine Simulation).
+
+## 0.2.4 / Build 7
+
+Vorzeitiges Beenden der separat angeschlossenen roten Warnleuchte: sofortiger Buttontext „Wird beendet …“, eigener zeitlich begrenzter OFF-Auftrag, maximal drei bestätigte Abschaltversuche, direkte Prüfung von O1 und Timerstatus statt alleiniger RPC-Antwort oder MQTT-Zwischenspeicher. Drei Sekunden Anzeigenachlauf erst ab bestätigtem AUS. Keine automatische ON-Wiederholung, keine Änderung von 300 s, Fahrbefehlen, GPS, LCN oder Sicherheitskreisen. Test: `php tests/lamp_stop_sim.php` (ohne Hardware).

@@ -10,6 +10,7 @@ class JVSchiebetor extends IPSModule
 {
     private const VM_UPDATE_ID = 10603;
     private const WARNING_LAMP_SECONDS = 300;
+    private const LAMP_STOP_MAX_ATTEMPTS = 3;
 
     public function Create()
     {
@@ -32,12 +33,18 @@ class JVSchiebetor extends IPSModule
         $this->RegisterPropertyBoolean('EnableWarningLamp', false);
         $this->RegisterAttributeInteger('LampUntil', 0);
         $this->RegisterAttributeString('LampError', '');
+        $this->RegisterAttributeBoolean('LampStopPending', false);
+        $this->RegisterAttributeBoolean('LampStopConfirmed', false);
+        $this->RegisterAttributeInteger('LampStopAttempts', 0);
+        $this->RegisterAttributeInteger('LampStopRevision', 0);
+        $this->RegisterAttributeInteger('LampStopRequestedAt', 0);
         $this->RegisterAttributeString('State', 'GESTOPPT');
         $this->RegisterAttributeInteger('MovementStarted', 0);
         $this->RegisterAttributeString('Observed', '[]');
         $this->RegisterAttributeString('RelayMemory', '{}');
         $this->RegisterAttributeString('LastSnapshot', '');
         $this->RegisterTimer('Watchdog', 0, 'JVS_Refresh($_IPS["TARGET"]);');
+        $this->RegisterTimer('LampStopWorker', 0, 'JVS_ProcessWarningLampStop($_IPS["TARGET"]);');
         $this->SetVisualizationType(1);
     }
 
@@ -67,6 +74,8 @@ class JVSchiebetor extends IPSModule
         }
         $this->WriteAttributeString('RelayMemory', json_encode($relayMemory));
         $this->SetBuffer('PositionEstimate', '');
+        // Resume only an explicit, previously accepted OFF request.
+        $this->SetTimerInterval('LampStopWorker', $this->ReadAttributeBoolean('LampStopPending') ? 100 : 0);
         $this->Refresh();
     }
 
@@ -275,8 +284,14 @@ class JVSchiebetor extends IPSModule
         $lamp = $this->FeedbackOnline() && $this->BoolVarExists(17910) ? (bool)GetValue(17910) : null;
         $until = $this->ReadAttributeInteger('LampUntil');
         $now = time();
-        $phase = $until > $now ? 'active' : ($until > 0 && $now < $until + 3 ? 'after' : 'idle');
+        $pending = $this->ReadAttributeBoolean('LampStopPending');
+        $phase = ($pending || $until > $now) ? 'active' : ($until > 0 && $now < $until + 3 ? 'after' : 'idle');
+        $canStop = $until > 0 && ($phase === 'active' ||
+            (!$this->ReadAttributeBoolean('LampStopConfirmed') && $lamp === true));
         return [
+            'lampStopPending' => $pending,
+            'lampCanStop' => $canStop,
+            'lampStopRevision' => $this->ReadAttributeInteger('LampStopRevision'),
             'ligiRaw' => $raw,
             'lampOn' => $lamp,
             'lampPhase' => $phase,
@@ -289,7 +304,7 @@ class JVSchiebetor extends IPSModule
     // Only the separately installed red warning lamp is supported.
     // No motor command, protection circuit or CS320 configuration is changed.
     // Fixed device identity; no configurable switching target.
-    private function LampRPC(string $method, array $params = []): array
+    protected function LampRPC(string $method, array $params = []): array
     {
         $ch = curl_init('http://192.168.103.94/rpc');
         curl_setopt_array($ch, [
@@ -301,16 +316,22 @@ class JVSchiebetor extends IPSModule
         ]);
         $body = curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
         curl_close($ch);
         $data = json_decode((string)$body, true);
         if ($status !== 200 || !is_array($data) || isset($data['error']) || !is_array($data['result'] ?? null)) {
-            throw new Exception('Warnleuchte: RPC nicht bestätigt');
+            $reason = $curlError !== '' ? $curlError : (string)($data['error']['message'] ?? 'Antwort fehlt/ungültig');
+            throw new Exception('Warnleuchte: '.$method.' (HTTP '.$status.'): '.$reason);
         }
         return $data['result'];
     }
 
     private function WarningLamp(bool $start): void
     {
+        if (!$start) {
+            $this->QueueWarningLampStop();
+            return;
+        }
         if (!IPS_SemaphoreEnter('JVSchiebetorLamp_'.$this->InstanceID, 100)) return;
         try {
             $s = $this->LampSnapshot();
@@ -319,7 +340,7 @@ class JVSchiebetor extends IPSModule
             $info = $this->LampRPC('Shelly.GetDeviceInfo');
             if (($info['id'] ?? '') !== 'shellypro3-10521c3f66dc') throw new Exception('Falsches Warnleuchtengerät');
             if ($start) {
-                if ($s['lampPhase'] !== 'idle' || $s['ligiRaw'] !== 'fault' || $s['lampOn'] !== false) return;
+                if ($s['lampPhase'] !== 'idle' || $s['lampStopPending'] || $s['ligiRaw'] !== 'fault' || $s['lampOn'] !== false) return;
                 $config = $this->LampRPC('Switch.GetConfig', ['id'=>0]);
                 if (($config['in_mode'] ?? '') !== 'detached' || ($config['initial_state'] ?? '') !== 'off' ||
                     ($config['auto_on'] ?? true) !== false || ($config['auto_off'] ?? true) !== false) {
@@ -328,14 +349,10 @@ class JVSchiebetor extends IPSModule
                 $status = $this->LampRPC('Switch.GetStatus', ['id'=>0]);
                 if (($status['output'] ?? null) !== false) throw new Exception('Warnleuchte bereits aktiv oder Zustand unbekannt');
                 // Reserve the entire window before the single request; no retry on timeout.
+                $this->WriteAttributeBoolean('LampStopConfirmed', false);
                 $this->WriteAttributeInteger('LampUntil', time()+self::WARNING_LAMP_SECONDS);
                 $this->LampRPC('Switch.Set', ['id'=>0,'on'=>true,'toggle_after'=>self::WARNING_LAMP_SECONDS]);
                 IPS_LogMessage('JVSchiebetor', 'Notbetrieb: rote Warnleuchte angefordert ('.self::WARNING_LAMP_SECONDS.' s)');
-            } else {
-                if ($s['lampPhase'] !== 'active') return;
-                $this->LampRPC('Switch.Set', ['id'=>0,'on'=>false]);
-                $this->WriteAttributeInteger('LampUntil', time());
-                IPS_LogMessage('JVSchiebetor', 'Notbetrieb: Warnleuchte vorzeitig beendet');
             }
             $this->WriteAttributeString('LampError', '');
         } catch (Throwable $e) {
@@ -343,6 +360,83 @@ class JVSchiebetor extends IPSModule
             IPS_LogMessage('JVSchiebetor', $e->getMessage());
         } finally {
             IPS_SemaphoreLeave('JVSchiebetorLamp_'.$this->InstanceID);
+            $this->Refresh();
+        }
+    }
+
+    // Queue only OFF for the independently wired warning lamp.
+    // Acknowledgement is published before any network request.
+    private function QueueWarningLampStop(): void
+    {
+        $s = $this->LampSnapshot();
+        if ($s['lampStopPending'] || !$s['lampCanStop']) return;
+        $this->WriteAttributeInteger('LampStopAttempts', 0);
+        $this->WriteAttributeInteger('LampStopRequestedAt', time());
+        $this->WriteAttributeString('LampError', '');
+        $this->WriteAttributeBoolean('LampStopPending', true);
+        $this->WriteAttributeInteger('LampStopRevision', $this->ReadAttributeInteger('LampStopRevision')+1);
+        $this->SetTimerInterval('LampStopWorker', 100);
+        $this->Refresh();
+    }
+
+    // Only OFF is retried; never Toggle, ON, or a motor/safety command.
+    public function ProcessWarningLampStop(): void
+    {
+        if (!$this->ReadAttributeBoolean('LampStopPending')) {
+            $this->SetTimerInterval('LampStopWorker', 0);
+            return;
+        }
+        $lock = 'JVSchiebetorLamp_'.$this->InstanceID;
+        if (!IPS_SemaphoreEnter($lock, 100)) {
+            if (time()-$this->ReadAttributeInteger('LampStopRequestedAt') >= 25) {
+                $this->WriteAttributeString('LampError', 'Warnleuchte AUS nicht bestätigt – Verarbeitung blockiert');
+                $this->WriteAttributeBoolean('LampStopPending', false);
+                $this->SetTimerInterval('LampStopWorker', 0);
+                $this->Refresh();
+            } else {
+                $this->SetTimerInterval('LampStopWorker', 250);
+            }
+            return;
+        }
+        try {
+            $this->SetTimerInterval('LampStopWorker', 0);
+            if (!$this->ReadAttributeBoolean('LampStopPending')) return;
+            $attempt = $this->ReadAttributeInteger('LampStopAttempts')+1;
+            $this->WriteAttributeInteger('LampStopAttempts', $attempt);
+            if (time()-$this->ReadAttributeInteger('LampStopRequestedAt') >= 25 ||
+                !$this->BoolVarExists(17910) || IPS_GetParent(17910) !== 46468) {
+                throw new Exception('Abschaltauftrag abgelaufen oder falsche Zuordnung');
+            }
+            $info = $this->LampRPC('Shelly.GetDeviceInfo');
+            if (($info['id'] ?? '') !== 'shellypro3-10521c3f66dc') throw new Exception('Falsches Warnleuchtengerät');
+            // Do not infer success from was_on or from cached MQTT.
+            $setError = '';
+            try {
+                $this->LampRPC('Switch.Set', ['id'=>0,'on'=>false]);
+            } catch (Throwable $e) {
+                $setError = $e->getMessage();
+            }
+            $status = $this->LampRPC('Switch.GetStatus', ['id'=>0]);
+            if (($status['output'] ?? null) !== false ||
+                isset($status['timer_started_at'], $status['timer_duration'])) {
+                throw new Exception('O1 AUS / Timerende nicht bestätigt'.($setError !== '' ? ': '.$setError : ''));
+            }
+            $this->WriteAttributeInteger('LampUntil', time());
+            $this->WriteAttributeBoolean('LampStopConfirmed', true);
+            $this->WriteAttributeBoolean('LampStopPending', false);
+            $this->WriteAttributeString('LampError', '');
+            IPS_LogMessage('JVSchiebetor', 'Notbetrieb: Warnleuchte AUS bestätigt (Versuch '.$attempt.')');
+        } catch (Throwable $e) {
+            IPS_LogMessage('JVSchiebetor', 'Warnleuchte AUS Versuch '.$this->ReadAttributeInteger('LampStopAttempts').': '.$e->getMessage());
+            if ($this->ReadAttributeInteger('LampStopAttempts') < self::LAMP_STOP_MAX_ATTEMPTS &&
+                time()-$this->ReadAttributeInteger('LampStopRequestedAt') < 25) {
+                $this->SetTimerInterval('LampStopWorker', 500);
+            } else {
+                $this->WriteAttributeString('LampError', 'Warnleuchte AUS nicht bestätigt: '.$e->getMessage());
+                $this->WriteAttributeBoolean('LampStopPending', false);
+            }
+        } finally {
+            IPS_SemaphoreLeave($lock);
             $this->Refresh();
         }
     }

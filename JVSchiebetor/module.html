@@ -116,12 +116,17 @@
   const lampStart = root.querySelector('.jvs-ligi-start');
   const lampStop = root.querySelector('.jvs-ligi-stop');
   let actionAt = 0;
+  let stopSentAt = 0;
+  let stopRevision = -1;
   function renderLigi() {
     if (!latest) return;
     const fresh = Date.now()-receivedAt < 20000;
     const raw = fresh ? latest.ligiRaw : 'unknown';
     const phase = latest.lampPhase || 'idle';
     const inWindow = phase === 'active' || phase === 'after';
+    if (stopSentAt && (latest.lampStopPending || Number(latest.lampStopRevision) !== stopRevision ||
+        !latest.lampCanStop || Date.now()-stopSentAt > 10000)) stopSentAt = 0;
+    const stopping = latest.lampStopPending === true || stopSentAt > 0;
     const since = Math.max(0, Math.floor((Date.now()-receivedAt)/1000));
     const remaining = Math.max(0, Number(latest.lampRemaining || 0)-since);
     const mode = inWindow && fresh ? phase : raw;
@@ -136,15 +141,22 @@
     ligi.querySelector('.jvs-ligi-time').textContent = mode === 'active' ?
       String(Math.floor(remaining/60)).padStart(2,'0')+':'+String(remaining%60).padStart(2,'0') : '';
     lampStart.hidden = !(raw === 'fault' && !inWindow);
-    lampStart.disabled = !fresh || !latest.lampEnabled || latest.lampOn !== false || Date.now()-actionAt < 2500;
-    lampStop.hidden = mode !== 'active';
-    lampStop.disabled = !fresh || !latest.lampEnabled || Date.now()-actionAt < 2500;
+    lampStart.disabled = !fresh || stopping || !latest.lampEnabled || latest.lampOn !== false || Date.now()-actionAt < 2500;
+    lampStop.hidden = !latest.lampCanStop && !stopping;
+    lampStop.disabled = !fresh || stopping;
+    lampStop.textContent = stopping ? 'Wird beendet …' : 'Notbetrieb beenden';
   }
   function lampAction(value) {
     if (typeof requestAction !== 'function') return;
-    actionAt = Date.now();
+    if (value === 'stop') {
+      stopSentAt = Date.now();
+      stopRevision = Number(latest.lampStopRevision);
+    } else {
+      actionAt = Date.now();
+    }
     renderLigi();
-    requestAction('WarningLamp', value);
+    try { requestAction('WarningLamp', value); }
+    catch (e) { stopSentAt = 0; renderLigi(); console.error('JVS: Warnleuchtenaktion fehlgeschlagen',e); }
   }
   lampStart.addEventListener('click',()=>{if(!lampStart.disabled)lampAction('start');});
   lampStop.addEventListener('click',()=>{if(!lampStop.disabled)lampAction('stop');});
