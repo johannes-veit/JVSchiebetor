@@ -9,6 +9,7 @@ declare(strict_types=1);
 class JVSchiebetor extends IPSModule
 {
     private const VM_UPDATE_ID = 10603;
+    private const WARNING_LAMP_SECONDS = 300;
 
     public function Create()
     {
@@ -290,16 +291,15 @@ class JVSchiebetor extends IPSModule
                 if ($s['lampPhase'] !== 'idle' || $s['ligiRaw'] !== 'fault' || $s['lampOn'] !== false) return;
                 $config = $this->LampRPC('Switch.GetConfig', ['id'=>0]);
                 if (($config['in_mode'] ?? '') !== 'detached' || ($config['initial_state'] ?? '') !== 'off' ||
-                    ($config['auto_on'] ?? true) !== false || ($config['auto_off'] ?? false) !== true ||
-                    abs((float)($config['auto_off_delay'] ?? 0) - 300.0) > 0.1) {
-                    throw new Exception('O1: Detached, Start AUS, Auto-ON AUS, Auto-OFF 300 s erforderlich');
+                    ($config['auto_on'] ?? true) !== false || ($config['auto_off'] ?? true) !== false) {
+                    throw new Exception('O1: Detached, Start AUS, Auto-ON AUS, Auto-OFF AUS erforderlich');
                 }
                 $status = $this->LampRPC('Switch.GetStatus', ['id'=>0]);
                 if (($status['output'] ?? null) !== false) throw new Exception('Warnleuchte bereits aktiv oder Zustand unbekannt');
                 // Reserve the entire window before the single request; no retry on timeout.
-                $this->WriteAttributeInteger('LampUntil', time()+300);
-                $this->LampRPC('Switch.Set', ['id'=>0,'on'=>true,'toggle_after'=>300]);
-                IPS_LogMessage('JVSchiebetor', 'Notbetrieb: rote Warnleuchte angefordert (300 s)');
+                $this->WriteAttributeInteger('LampUntil', time()+self::WARNING_LAMP_SECONDS);
+                $this->LampRPC('Switch.Set', ['id'=>0,'on'=>true,'toggle_after'=>self::WARNING_LAMP_SECONDS]);
+                IPS_LogMessage('JVSchiebetor', 'Notbetrieb: rote Warnleuchte angefordert ('.self::WARNING_LAMP_SECONDS.' s)');
             } else {
                 if ($s['lampPhase'] !== 'active') return;
                 $this->LampRPC('Switch.Set', ['id'=>0,'on'=>false]);

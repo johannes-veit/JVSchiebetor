@@ -90,7 +90,7 @@
     },
     {
       "type": "Label",
-      "caption": "O1 am Status-Shelly: Detached, Start AUS, Auto-ON AUS, Auto-OFF 300 s. Der Button schaltet nur die Warnleuchte; Schutz bleibt aktiv. SW3 bleibt separat sichtbar."
+      "caption": "O1 am Status-Shelly: Detached, Start AUS, Auto-ON AUS, Auto-OFF AUS. Symcon übermittelt 300 s als einmaligen Abschalttimer. Der Button schaltet nur die rote Warnleuchte; Schutz bleibt aktiv."
     }
   ],
   "actions": [

@@ -56,3 +56,7 @@ Statusgerät #46468, LAN .94. Keine Änderungen an GPS, Fahrskripten oder Sicher
 ## Version 0.2.1 / Build 4
 
 Kompakte Lichtgitter-Zeile ohne zusätzliche SW3-/Warnleuchten-Beschreibung. Der Rohstatus bleibt intern unverändert; echte Kommunikations- und Warnleuchtenfehler bleiben in der Überschrift erkennbar. Keine Änderung der Steuerlogik.
+
+## Version 0.2.2 / Build 5
+
+Die Warnleuchten-Laufzeit wird ausschließlich in Symcon (`WARNING_LAMP_SECONDS = 300`) festgelegt und bei jeder manuellen Aktivierung als `Switch.Set`-Parameter `toggle_after` an das fest zugeordnete Warnleuchtengerät übergeben. Shelly O1: Detached, Start AUS, Auto-ON AUS, Auto-OFF AUS. Der einmalige Gerätetimer läuft unabhängig von der Netzwerkverbindung weiter. Countdown und 3 s Anzeigenachlauf bleiben unverändert. Keine automatische Änderung der Shelly-Konfiguration, keine Änderung an Torbefehlen, GPS oder Sicherheitskreisen.
