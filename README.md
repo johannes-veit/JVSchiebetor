@@ -52,3 +52,7 @@ Vorbereitete Erstversion. Die PHP/HTML-Logik muss auf der konkreten SymBox noch 
 | O1 Warnleuchte Rückmeldung | 17910 |
 
 Statusgerät #46468, LAN .94. Keine Änderungen an GPS, Fahrskripten oder Sicherheitskreisen. Bei SW3-Störung erscheint „Lichtgitter ignorieren“ als reine Warnleuchtenaktion; die Schutzfunktion bleibt aktiv. Notbetrieb 300 s, rot pulsierende Anzeige, 3 s Anzeigenachlauf, Rohstatus separat sichtbar. Keine automatische Verlängerung. Geräte-Timer unabhängig von Symcon. Freigabe der Warnleuchte standardmäßig AUS; erst nach physischer Prüfung, dass O1 ausschließlich die rote Leuchte steuert. Geräteseitige Konfiguration wird vor Aktivierung geprüft. Keine automatische Archivkonfiguration: die fünf Statusvariablen im Archiv aktivieren. Vor Freigabe tatsächliche Rückmeldungen, Timer, Neustart und Fehlerfall vor Ort prüfen.
+
+## Version 0.2.1 / Build 4
+
+Kompakte Lichtgitter-Zeile ohne zusätzliche SW3-/Warnleuchten-Beschreibung. Der Rohstatus bleibt intern unverändert; echte Kommunikations- und Warnleuchtenfehler bleiben in der Überschrift erkennbar. Keine Änderung der Steuerlogik.

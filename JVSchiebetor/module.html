@@ -61,7 +61,6 @@
 #jvs-root .jvs-ligi button{border:1px solid #bbb;background:#f8f8f8;border-radius:5px;padding:7px;color:#111;font:inherit;cursor:pointer}
 #jvs-root .jvs-ligi button:disabled{opacity:.5;cursor:default}
 #jvs-root .jvs-ligi [hidden]{display:none!important}
-#jvs-root .jvs-ligi-detail{font-size:.85em;color:#555;overflow-wrap:anywhere}
 </style>
 <div id="jvs-root">
   <div class="jvs-grid">
@@ -92,7 +91,6 @@
   </div>
   <div class="jvs-ligi" data-mode="unknown">
     <div class="jvs-ligi-row"><span class="jvs-ligi-dot" aria-hidden="true"></span><span class="jvs-ligi-state">Lichtgitter – unbekannt</span><span class="jvs-ligi-time"></span></div>
-    <div class="jvs-ligi-detail"></div>
     <button type="button" class="jvs-ligi-start" hidden disabled>Lichtgitter ignorieren</button>
     <button type="button" class="jvs-ligi-stop" hidden disabled>Notbetrieb beenden</button>
   </div>
@@ -128,15 +126,15 @@
     const remaining = Math.max(0, Number(latest.lampRemaining || 0)-since);
     const mode = inWindow && fresh ? phase : raw;
     ligi.dataset.mode = mode;
-    ligi.querySelector('.jvs-ligi-state').textContent = 'Lichtgitter – ' +
-      (mode === 'active' ? 'Notbetrieb' : mode === 'after' ? 'Nachlauf' : mode === 'ok' ? 'OK' : mode === 'fault' ? 'Unterbrochen / gestört' : 'Unbekannt');
+    const heading = ligi.querySelector('.jvs-ligi-state');
+    let label = mode === 'active' ? 'Lichtgitter – Notbetrieb' : mode === 'after' ? 'Lichtgitter – Nachlauf' : mode === 'ok' ? 'Lichtgitter OK' : mode === 'fault' ? 'Lichtgitter unterbrochen' : 'Lichtgitter unbekannt';
+    if (inWindow && raw === 'unknown') label += ' – Offline';
+    else if (mode === 'active' && latest.lampOn !== true) label += ' – Warnleuchte '+(latest.lampOn === false ? 'AUS' : 'unbekannt');
+    if (latest.lampError) label += ' – Fehler';
+    heading.textContent = label;
+    heading.title = latest.lampError || '';
     ligi.querySelector('.jvs-ligi-time').textContent = mode === 'active' ?
       String(Math.floor(remaining/60)).padStart(2,'0')+':'+String(remaining%60).padStart(2,'0') : '';
-    const lamp = fresh && typeof latest.lampOn === 'boolean' ? (latest.lampOn ? 'EIN' : 'AUS') : 'unbekannt';
-    const rawText = raw === 'ok' ? 'OK' : raw === 'fault' ? 'gestört' : 'unbekannt';
-    ligi.querySelector('.jvs-ligi-detail').textContent =
-      'SW3: '+rawText+' · Warnleuchte: '+lamp+' · Schutz bleibt aktiv' +
-      (latest.lampError ? ' · '+latest.lampError : '');
     lampStart.hidden = !(raw === 'fault' && !inWindow);
     lampStart.disabled = !fresh || !latest.lampEnabled || latest.lampOn !== false || Date.now()-actionAt < 2500;
     lampStop.hidden = mode !== 'active';
