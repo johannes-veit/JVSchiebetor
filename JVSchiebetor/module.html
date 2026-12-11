@@ -80,7 +80,7 @@
       </button>
     </div>
     <div class="jvs-card jvs-position"><div class="jvs-label">Position</div>
-      <div class="jvs-state" role="status" aria-live="polite">GESTOPPT</div>
+      <div class="jvs-state jvs-state-long" role="status" aria-live="polite">UNBEKANNT</div>
       <div class="jvs-footer">
         <div class="jvs-note"></div>
         <div class="jvs-percent" aria-label="Schließgrad">– %</div>
@@ -100,123 +100,203 @@
   'use strict';
   const root = document.getElementById('jvs-root');
   if (!root) return;
-  const buttons = root.querySelectorAll('[data-jvs-command]');
+  if (typeof window.__jvsLiveCleanup === 'function') window.__jvsLiveCleanup();
+  const buttons = Array.from(root.querySelectorAll('[data-jvs-command]'));
   const initial = __JVS_INITIAL__;
-  let ready = false;
-  let latest = null;
-  let receivedAt = 0;
-  let shownSignal = -1;
   const positionCard = root.querySelector('.jvs-position');
   const positionText = root.querySelector('.jvs-state');
-
   const percentText = root.querySelector('.jvs-percent');
   const etaText = root.querySelector('.jvs-eta');
-  const effectClasses = ['jvs-yellow-flash','jvs-green','jvs-red-flash','jvs-red'];
+  const note = root.querySelector('.jvs-note');
   const ligi = root.querySelector('.jvs-ligi');
+  const heading = ligi.querySelector('.jvs-ligi-state');
+  const lampTime = ligi.querySelector('.jvs-ligi-time');
   const lampStart = root.querySelector('.jvs-ligi-start');
   const lampStop = root.querySelector('.jvs-ligi-stop');
-  let actionAt = 0;
+  const effectClasses = ['jvs-yellow-flash','jvs-green','jvs-red-flash','jvs-red'];
+  const validPositions = ['AUF','ZU','LÄUFT AUF','LÄUFT ZU','GESTOPPT'];
+  // 2 s server heartbeat in idle, 1 s moving. Tolerate several delayed ticks.
+  const STALE_MS = 8000;
+  let latest = null;
+  let receivedAt = 0;
+  let lastRequestAt = -Infinity;
+  let needsRequest = true;
+  let suspended = false;
+  let networkLost = false;
+  let disposed = false;
+  let shownSignal = -1;
+  let shownPosition = '';
+  let shownPeriod = -1;
+  let lastPercent = -1;
+  let actionAt = -Infinity;
   let stopSentAt = 0;
   let stopRevision = -1;
-  function renderLigi() {
-    if (!latest) return;
-    const fresh = Date.now()-receivedAt < 20000;
-    const raw = fresh ? latest.ligiRaw : 'unknown';
-    const phase = latest.lampPhase || 'idle';
-    const inWindow = phase === 'active' || phase === 'after';
-    if (stopSentAt && (latest.lampStopPending || Number(latest.lampStopRevision) !== stopRevision ||
-        !latest.lampCanStop || Date.now()-stopSentAt > 10000)) stopSentAt = 0;
-    const stopping = latest.lampStopPending === true || stopSentAt > 0;
-    const since = Math.max(0, Math.floor((Date.now()-receivedAt)/1000));
-    const remaining = Math.max(0, Number(latest.lampRemaining || 0)-since);
-    const mode = inWindow && fresh ? phase : raw;
-    ligi.dataset.mode = mode;
-    const heading = ligi.querySelector('.jvs-ligi-state');
-    let label = mode === 'active' ? 'Lichtgitter – Notbetrieb' : mode === 'after' ? 'Lichtgitter – Nachlauf' : mode === 'ok' ? 'Lichtgitter OK' : mode === 'fault' ? 'Lichtgitter unterbrochen' : 'Lichtgitter unbekannt';
-    if (inWindow && raw === 'unknown') label += ' – Offline';
-    else if (mode === 'active' && latest.lampOn !== true) label += ' – Warnleuchte '+(latest.lampOn === false ? 'AUS' : 'unbekannt');
-    if (latest.lampError) label += ' – Fehler';
-    heading.textContent = label;
-    heading.title = latest.lampError || '';
-    ligi.querySelector('.jvs-ligi-time').textContent = mode === 'active' ?
-      String(Math.floor(remaining/60)).padStart(2,'0')+':'+String(remaining%60).padStart(2,'0') : '';
-    lampStart.hidden = !(raw === 'fault' && !inWindow);
-    lampStart.disabled = !fresh || stopping || !latest.lampEnabled || latest.lampOn !== false || Date.now()-actionAt < 2500;
-    lampStop.hidden = !latest.lampCanStop && !stopping;
-    lampStop.disabled = !fresh || stopping;
-    lampStop.textContent = stopping ? 'Wird beendet …' : 'Notbetrieb beenden';
+  let timer = null;
+  const removers = [];
+
+  function listen(target,event,fn) {
+    target.addEventListener(event,fn);
+    removers.push(()=>target.removeEventListener(event,fn));
   }
-  function lampAction(value) {
-    if (typeof requestAction !== 'function') return;
-    if (value === 'stop') {
-      stopSentAt = Date.now();
-      stopRevision = Number(latest.lampStopRevision);
-    } else {
-      actionAt = Date.now();
-    }
-    renderLigi();
-    try { requestAction('WarningLamp', value); }
-    catch (e) { stopSentAt = 0; renderLigi(); console.error('JVS: Warnleuchtenaktion fehlgeschlagen',e); }
+  function put(element,value) {
+    if (element.textContent !== value) element.textContent=value;
   }
-  lampStart.addEventListener('click',()=>{if(!lampStart.disabled)lampAction('start');});
-  lampStop.addEventListener('click',()=>{if(!lampStop.disabled)lampAction('stop');});
-  function renderSignal() {
+  function flag(element,key,value) {
+    if (element[key] !== value) element[key]=value;
+  }
+  function goodPercent(p) {
+    return Number.isInteger(p) && p>=0 && p<=100;
+  }
+  function fresh() {
+    const age=Date.now()-receivedAt;
+    return latest!==null && !networkLost && age>=0 && age<STALE_MS;
+  }
+  function requestLive() {
+    if (disposed || suspended || document.hidden===true || typeof requestAction!=='function') return;
+    const now=Date.now();
+    if (now>=lastRequestAt && now-lastRequestAt<1000) return;
+    lastRequestAt=now;
+    needsRequest=false;
+    try { requestAction('LiveStatus','refresh'); }
+    catch(e) { needsRequest=true; console.warn('JVS: Statusanforderung nicht verfügbar',e); }
+  }
+  function renderLigi(isFresh) {
     if (!latest) return;
-    let sig = Number(latest.signal || 0);
-    if (sig < 0 || sig > 4 || !Number.isFinite(sig) || latest.online !== true) sig = 0;
-    if (shownSignal !== sig) {
+    const raw=isFresh ? latest.ligiRaw : 'unknown';
+    const phase=latest.lampPhase || 'idle';
+    const inWindow=phase==='active'||phase==='after';
+    if (stopSentAt && (latest.lampStopPending || Number(latest.lampStopRevision)!==stopRevision ||
+        !latest.lampCanStop || Date.now()-stopSentAt>10000)) stopSentAt=0;
+    const stopping=latest.lampStopPending===true || stopSentAt>0;
+    const since=Math.max(0,Math.floor((Date.now()-receivedAt)/1000));
+    const remaining=Math.max(0,Number(latest.lampRemaining||0)-since);
+    const mode=inWindow&&isFresh ? phase : raw;
+    if(ligi.dataset.mode!==mode)ligi.dataset.mode=mode;
+    let label=mode==='active'?'Lichtgitter – Notbetrieb':mode==='after'?'Lichtgitter – Nachlauf':mode==='ok'?'Lichtgitter OK':mode==='fault'?'Lichtgitter unterbrochen':'Lichtgitter unbekannt';
+    if (!isFresh || (inWindow&&raw==='unknown'))label+=' – Offline';
+    else if(mode==='active'&&latest.lampOn!==true)label+=' – Warnleuchte '+(latest.lampOn===false?'AUS':'unbekannt');
+    if(isFresh&&latest.lampError)label+=' – Fehler';
+    put(heading,label);
+    flag(heading,'title',isFresh ? latest.lampError||'' : '');
+    put(lampTime,mode==='active'?String(Math.floor(remaining/60)).padStart(2,'0')+':'+String(remaining%60).padStart(2,'0'):'');
+    flag(lampStart,'hidden',!(raw==='fault'&&!inWindow));
+    flag(lampStart,'disabled',!isFresh||stopping||!latest.lampEnabled||latest.lampOn!==false||Date.now()-actionAt<2500);
+    flag(lampStop,'hidden',!isFresh||(!latest.lampCanStop&&!stopping));
+    flag(lampStop,'disabled',!isFresh||stopping);
+    put(lampStop,stopping?'Wird beendet …':'Notbetrieb beenden');
+  }
+  function render() {
+    if(disposed||!latest)return;
+    const s=latest;
+    const isFresh=fresh();
+    const pos=s.position;
+    const moving=pos==='LÄUFT AUF'||pos==='LÄUFT ZU';
+    const known=isFresh&&s.online===true&&s.positionKnown===true;
+    const measured=known&&goodPercent(s.positionPercent)&&(!moving||Number(s.positionEstimateUntil||0)>0);
+    const historical=!measured&&goodPercent(lastPercent);
+    const visualPos=known?pos:historical?'LETZTER STAND':'UNBEKANNT';
+    const period=Math.min(4000,Math.max(500,Number(s.blinkPeriodMs)||1600));
+    if(period!==shownPeriod){positionCard.style.setProperty('--jvs-blink-ms',period+'ms');shownPeriod=period;}
+    let sig=known?Number(s.signal||0):0;
+    if(!Number.isInteger(sig)||sig<0||sig>4)sig=0;
+    if(shownSignal!==sig){
       positionCard.classList.remove(...effectClasses);
-      if (sig > 0) positionCard.classList.add(effectClasses[sig - 1]);
-      shownSignal = sig;
+      if(sig>0)positionCard.classList.add(effectClasses[sig-1]);
+      shownSignal=sig;
     }
-  }
-  function renderEstimate() {
-    if (!latest) return;
-    const p = latest.positionPercent;
-    const remaining = latest.positionRemaining;
-    const moving = latest.position === 'LÄUFT AUF' || latest.position === 'LÄUFT ZU';
-    // Relative heartbeat avoids clock skew between SymBox and phone.
-    const fresh = !moving || (Number(latest.positionEstimateUntil || 0)>0 && Date.now()-receivedAt<4000);
-    const valid = latest.online === true && latest.positionKnown === true && fresh && Number.isInteger(p) && p >= 0 && p <= 100;
-    percentText.textContent = valid ? (p + ' %') : '– %';
-    etaText.textContent = valid && moving && Number.isInteger(remaining) && remaining >= 0
-      ? (remaining === 0 ? 'Endlage erwartet' : (latest.position === 'LÄUFT AUF' ? 'Offen in ' : 'Geschlossen in ') + remaining + ' s')
-      : (moving && fresh && latest.online===true && p===-1 ? 'Endlage zur Referenz anfahren' : '');
+    if(visualPos!==shownPosition){
+      positionText.classList.toggle('jvs-state-long',visualPos==='GESTOPPT'||visualPos==='UNBEKANNT');
+      positionText.classList.toggle('jvs-state-moving',visualPos.startsWith('LÄUFT ')||visualPos==='LETZTER STAND');
+      put(positionText,visualPos==='LETZTER STAND'?'LETZTER\nSTAND':visualPos.replace('LÄUFT ','LÄUFT\n'));
+      shownPosition=visualPos;
+    }
+    put(percentText,measured?s.positionPercent+' %':historical?lastPercent+' % (zuletzt)':'– %');
+    const remaining=s.positionRemaining;
+    put(etaText,measured&&moving&&Number.isInteger(remaining)&&remaining>=0?
+      (remaining===0?'Endlage erwartet':(pos==='LÄUFT AUF'?'Offen in ':'Geschlossen in ')+remaining+' s'):
+      (known&&moving&&!measured?'Endlage zur Referenz anfahren':''));
+    const ready=isFresh&&s.enabled===true&&s.online===true&&s.ready===true;
+    // Do not remove the manual STOP option merely because visual telemetry is
+    // delayed. The existing server-side checks still apply to every STOP.
+    const canStop=s.enabled===true&&s.online===true;
+    let info=!isFresh?'Verbindung verloren – letzter Stand':
+      !s.enabled?'TESTMODUS – Befehle gesperrt':
+      !s.online?'Shelly OFFLINE – Befehle gesperrt':
+      (s.warning||(!s.ready&&s.transientWait!==true?'Konfiguration prüfen – Befehle gesperrt':''));
+    if(isFresh&&historical&&!info)info='Letzter Schätzwert – Position nicht bestätigt';
+    put(note,info);
+    buttons.forEach(b=>flag(b,'disabled',b.dataset.jvsCommand==='STOP'?!canStop:!ready));
+    renderLigi(isFresh);
   }
   function show(s) {
-    if (!s || typeof s !== 'object') return;
-    const valid = ['AUF','ZU','LÄUFT AUF','LÄUFT ZU','GESTOPPT'];
-    latest = s;
-    receivedAt = Date.now();
-    const pos = valid.includes(s.position) ? s.position : 'GESTOPPT';
-    const period = Number(s.blinkPeriodMs || 1600);
-    positionCard.style.setProperty('--jvs-blink-ms', Math.min(4000, Math.max(500, period)) + 'ms');
-    renderSignal();
-    renderEstimate();
-    positionText.classList.toggle('jvs-state-long', pos === 'GESTOPPT');
-    positionText.classList.toggle('jvs-state-moving', pos.startsWith('LÄUFT '));
-    positionText.textContent = s.positionKnown === false ? 'UNBEKANNT' : pos.replace('LÄUFT ', 'LÄUFT\n');
-    if(s.positionKnown === false)positionText.classList.add('jvs-state-long');
-    renderLigi();
-    ready = s.enabled === true && s.online === true && s.ready === true;
-    const canStop = s.enabled === true && s.online === true;
-    const info = !s.enabled ? 'TESTMODUS – Befehle gesperrt' :
-      !s.online ? 'Shelly OFFLINE – Befehle gesperrt' : (s.warning || (!s.ready && s.transientWait !== true ? 'Konfiguration prüfen – Befehle gesperrt' : ''));
-    root.querySelector('.jvs-note').textContent = info;
-    buttons.forEach(b => { b.disabled = (b.dataset.jvsCommand === 'STOP') ? !canStop : !ready; });
+    if(!s||typeof s!=='object'||!validPositions.includes(s.position)||
+      typeof s.online!=='boolean'||typeof s.enabled!=='boolean'||
+      typeof s.ready!=='boolean'||typeof s.positionKnown!=='boolean')return;
+    latest=s;
+    receivedAt=Date.now();
+    networkLost=false;
+    needsRequest=false;
+    if(goodPercent(s.positionPercent)&&s.positionKnown&&s.online)lastPercent=s.positionPercent;
+    else if(goodPercent(s.positionLastPercent))lastPercent=s.positionLastPercent;
+    render();
   }
-  buttons.forEach(b => b.addEventListener('click', () => {
-    if (b.disabled || typeof requestAction !== 'function') return;
-    // Der Server prüft die Freigabe und Endlagen nochmals.
-    requestAction('Command', b.dataset.jvsCommand);
+  function onMessage(msg) {
+    if(disposed)return;
+    try{show(typeof msg==='string'?JSON.parse(msg):msg);}
+    catch(e){console.error('JVSchiebetor: Statusnachricht ungültig',e);}
+  }
+  function lampAction(value){
+    if(!fresh()||typeof requestAction!=='function')return;
+    if(value==='stop'){stopSentAt=Date.now();stopRevision=Number(latest.lampStopRevision);}
+    else actionAt=Date.now();
+    render();
+    try{requestAction('WarningLamp',value);}
+    catch(e){stopSentAt=0;render();console.error('JVS: Warnleuchtenaktion fehlgeschlagen',e);}
+  }
+  listen(lampStart,'click',()=>{if(!lampStart.disabled)lampAction('start');});
+  listen(lampStop,'click',()=>{if(!lampStop.disabled)lampAction('stop');});
+  buttons.forEach(b=>listen(b,'click',()=>{
+    if(b.disabled||typeof requestAction!=='function'||(b.dataset.jvsCommand!=='STOP'&&!fresh()))return;
+    requestAction('Command',b.dataset.jvsCommand);
   }));
+  function suspend(){suspended=true;}
+  function resume(){
+    if(disposed||document.hidden===true)return;
+    suspended=false;
+    needsRequest=true;
+    render();
+    requestLive();
+  }
+  listen(document,'visibilitychange',()=>{if(document.hidden)suspend();else resume();});
+  listen(window,'pagehide',suspend);
+  listen(window,'pageshow',resume);
+  listen(window,'online',resume);
+  listen(window,'offline',()=>{networkLost=true;needsRequest=true;render();});
+  listen(window,'focus',resume);
+  function cleanup(){
+    if(disposed)return;
+    disposed=true;
+    if(timer!==null)clearInterval(timer);
+    removers.forEach(remove=>remove());
+    if(window.handleMessage===onMessage)delete window.handleMessage;
+    if(window.__jvsLiveCleanup===cleanup)delete window.__jvsLiveCleanup;
+  }
+  function tick(){
+    if(root.isConnected===false){cleanup();return;}
+    if(suspended||document.hidden===true)return;
+    render();
+    if(needsRequest||!fresh()){
+      const age=Date.now()-lastRequestAt;
+      if(age<0||age>=3000)requestLive();
+    }
+  }
+  window.__jvsLiveCleanup=cleanup;
+  window.handleMessage=onMessage;
+  // Initial status is embedded by GetVisualizationTile, so rendering never waits
+  // for another round trip. Register receiver before requesting a fresh snapshot.
   show(initial);
-  // Auch wenn die mobile Verbindung unterbrochen wird, endet die Darstellung rechtzeitig.
-  setInterval(() => { renderSignal(); renderEstimate(); renderLigi(); }, 250);
-  // HTML-SDK erhält Status-Updates über diese Funktion.
-  window.handleMessage = function (msg) {
-    try { show(typeof msg === 'string' ? JSON.parse(msg) : msg); }
-    catch (e) { console.error('JVSaragentor: Statusnachricht ungültig', e); }
-  };
+  needsRequest=true;
+  requestLive();
+  timer=setInterval(tick,250);
 })();
 </script>

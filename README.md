@@ -68,3 +68,9 @@ Positionsschätzung aus SW1/SW2, unabhängig von Funk, LCN, Symcon oder Tastenfe
 ## 0.2.4 / Build 7
 
 Vorzeitiges Beenden der separat angeschlossenen roten Warnleuchte: sofortiger Buttontext „Wird beendet …“, eigener zeitlich begrenzter OFF-Auftrag, maximal drei bestätigte Abschaltversuche, direkte Prüfung von O1 und Timerstatus statt alleiniger RPC-Antwort oder MQTT-Zwischenspeicher. Drei Sekunden Anzeigenachlauf erst ab bestätigtem AUS. Keine automatische ON-Wiederholung, keine Änderung von 300 s, Fahrbefehlen, GPS, LCN oder Sicherheitskreisen. Test: `php tests/lamp_stop_sim.php` (ohne Hardware).
+
+## 0.2.5 / Build 8 – Live-Kachel und Positionsstabilität
+
+Sofortiger Aufbau mit eingebettetem Status, read-only LiveStatus-Anforderung beim Öffnen, Fokus/Resume und Wiederverbindung, 2 s Lebenszeichen bei Stillstand und 1 s bei Fahrt. Fehlgeschlagene Visu-Zustellung wird beim Watchdog erneut versucht. Keine Wiederholung von Fahr- oder Warnleuchtenbefehlen durch die Live-Kachel. Bei >8 s ohne Status wird der letzte Prozentwert ausdrücklich als historisch gezeigt; AUF/ZU werden bis zum nächsten gültigen Status nicht ausgelöst, der manuelle STOP bleibt bei bisheriger Freigabe verfügbar. Alte Client-Timer und Listener werden bereinigt; keine externen Ressourcen.
+
+Physische Endlagen des ursprünglichen erreichbaren Shelly bleiben auch bei gestörter Fahrtrückmeldung bekannt. Verzögerte Watchdog-Ausführung verwirft die Referenz nicht, wenn Zustände und Änderungszeitpunkte der sechs relevanten Variablen unverändert sind. Bei höchstens 2 s überlappenden Laufmeldungen wird die Schätzung eingefroren und anschließend näherungsweise fortgesetzt. Bei echter Rückmeldelücke/Online-Verlust bleibt der letzte Schätzwert als historischer Wert sichtbar, bis eine neue Endlage bestätigt ist. Kein Positionswert dient als Fahrfreigabe. Bestehende Tor-, LCN-, GPS- und Warnleuchtenlogik unverändert. Tests: php tests/position_live_sim.php, node tests/visual_live_sim.js.

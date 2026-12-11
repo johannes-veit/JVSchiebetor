@@ -74,6 +74,7 @@ class JVSchiebetor extends IPSModule
         }
         $this->WriteAttributeString('RelayMemory', json_encode($relayMemory));
         $this->SetBuffer('PositionEstimate', '');
+        $this->SetBuffer('LiveWatchdogInterval', '');
         // Resume only an explicit, previously accepted OFF request.
         $this->SetTimerInterval('LampStopWorker', $this->ReadAttributeBoolean('LampStopPending') ? 100 : 0);
         $this->Refresh();
@@ -155,18 +156,41 @@ class JVSchiebetor extends IPSModule
         return max(0.0, min(1.0, 1.0 - $v * ($profile['duration'] - $t) ** 2 / (2.0 * $d * $units)));
     }
 
-    private function Estimate(string $state, bool $valid, bool $open, bool $close): array
+    private function Estimate(string $state, bool $valid, bool $open, bool $close,
+        string $signature = '', bool $transientOverlap = false): array
     {
         $now = $this->EstimateNow();
         $e = json_decode($this->GetBuffer('PositionEstimate'), true);
         if (!is_array($e) || !isset($e['last'], $e['state'], $e['p'], $e['profile']) ||
-            ($e['last'] > $now) || ($now - (float)$e['last'] > 5.0)) $e = [];
+            ($e['last'] > $now)) $e = [];
+        // A delayed watchdog alone must not erase a valid reference. Continue
+        // only if all six source values AND their change timestamps agree.
+        if ($e && $now - (float)$e['last'] > 5.0 &&
+            ($signature === '' || ($e['signature'] ?? '') !== $signature || $e['state'] !== $state)) $e = [];
+        $resumePosition = -1.0;
         if (!$valid || ($open && $close)) {
-            $this->SetBuffer('PositionEstimate', '');
+            // Short overlap of the two independently reported motion relays:
+            // freeze the estimate, never integrate while direction is ambiguous.
+            // A real offline condition or contradictory end switches is not bridged.
+            if ($transientOverlap && !$open && !$close && $e && (float)$e['p'] >= 0.0) {
+                if (!isset($e['interruptedAt'])) $e['interruptedAt'] = $now;
+                if ($now - (float)$e['interruptedAt'] <= 2.0) {
+                    $this->SetBuffer('PositionEstimate', json_encode($e));
+                } else {
+                    $this->SetBuffer('PositionEstimate', '');
+                }
+            } else {
+                $this->SetBuffer('PositionEstimate', '');
+            }
             return ['positionPercent'=>-1,'positionRemaining'=>-1,'positionEstimateUntil'=>0];
         }
+        if (isset($e['interruptedAt'])) {
+            if ($now >= (float)$e['interruptedAt'] && $now - (float)$e['interruptedAt'] <= 2.0)
+                $resumePosition = (float)$e['p'];
+            $e = [];
+        }
         $old = $e['state'] ?? '';
-        $p = (float)($e['p'] ?? -1);
+        $p = (float)($e['p'] ?? $resumePosition);
         $motionStates = ['LÄUFT AUF','LÄUFT ZU'];
         if ($p >= 0.0 && in_array($old, $motionStates, true)) {
             $fraction = $this->EstimateDistance($now - (float)$e['at'], $e['profile']);
@@ -194,6 +218,7 @@ class JVSchiebetor extends IPSModule
         $e['state'] = $state;
         $e['last'] = $now;
         $e['p'] = $p;
+        $e['signature'] = $signature;
         $this->SetBuffer('PositionEstimate', json_encode($e));
         // Exact 0/100 only while the matching physical end is confirmed.
         $percent = $open ? 0 : ($close ? 100 : ($p < 0 ? -1 : max(1,min(99,(int)round($p)))));
@@ -201,6 +226,20 @@ class JVSchiebetor extends IPSModule
             max(0,(int)ceil((float)$e['profile']['duration'] - ($now - (float)$e['at']))) : -1;
         return ['positionPercent'=>$percent,'positionRemaining'=>$remaining,
             'positionEstimateUntil'=>in_array($state, $motionStates, true) ? time()+4 : 0];
+    }
+
+    private function PositionSourceSignature(): string
+    {
+        $parts = [];
+        foreach (['OnlineVariable','FeedbackOnlineVariable','EndOpenVariable','EndCloseVariable',
+                  'MotionOpenVariable','MotionCloseVariable'] as $name) {
+            $id = $this->ReadPropertyInteger($name);
+            if ($id <= 0 || !IPS_VariableExists($id)) return '';
+            $v = IPS_GetVariable($id);
+            if ((int)($v['VariableType'] ?? -1) !== 0 || !isset($v['VariableChanged'])) return '';
+            $parts[] = [$id, (bool)GetValue($id), (string)$v['VariableChanged']];
+        }
+        return json_encode($parts) ?: '';
     }
 
     private function Snapshot(): array
@@ -220,10 +259,18 @@ class JVSchiebetor extends IPSModule
         $motionValid = $feedback && $this->BoolVarExists($upId) && $this->BoolVarExists($downId);
         $up = $motionValid && (bool)GetValue($upId);
         $down = $motionValid && (bool)GetValue($downId);
-        $positionValid = $this->Online() && $validEnds && $motionValid && !($up && $down) && !($open && $close);
+        $online = $this->Online();
+        $endKnown = $online && $validEnds && ($open !== $close);
+        $motionConsistent = $motionValid && !($up && $down);
+        $positionValid = $online && $validEnds && !($open && $close) && ($motionConsistent || $endKnown);
         if (!$positionValid) {
             $state = 'GESTOPPT';
             $warning = 'Fahrstatus unbekannt – Rückmeldungen prüfen';
+        } elseif (!$motionConsistent) {
+            // End switches belong to the independently reachable original Shelly.
+            // A confirmed end remains known even if the feedback Shelly is offline.
+            $state = $open ? 'AUF' : 'ZU';
+            $warning = 'Fahrtrückmeldung gestört – Endlage bestätigt';
         } elseif ($up) {
             $state = 'LÄUFT AUF';
         } elseif ($down) {
@@ -238,32 +285,44 @@ class JVSchiebetor extends IPSModule
         $moving = in_array($state, ['LÄUFT AUF','LÄUFT ZU'], true);
         if ($moving && ($state !== $this->ReadAttributeString('State') || $started === 0)) $started = $now;
         if (!$moving) $started = 0;
-        if ($moving && $now - $started > max(10, min(600, $this->ReadPropertyInteger('MovementTimeoutSeconds')))) {
-            $warning = 'Laufmeldung länger als erwartet – Position unbekannt';
-            $positionValid = false;
+        $overdue = $moving && $now - $started > max(10, min(600, $this->ReadPropertyInteger('MovementTimeoutSeconds')));
+        if ($overdue) {
+            $warning = $endKnown ? 'Laufmeldung länger als erwartet – Endlage bestätigt' : 'Laufmeldung länger als erwartet – Position unbekannt';
+            $positionValid = $endKnown;
         }
         if ($state !== $this->ReadAttributeString('State')) $this->WriteAttributeString('State', $state);
         if ($started !== $this->ReadAttributeInteger('MovementStarted')) $this->WriteAttributeInteger('MovementStarted', $started);
         $enabled = $this->ReadPropertyBoolean('EnableControl');
         $ready = $this->Ready();
-        $online = $this->Online();
-        $signal = match ($state) {
+        $displayState = $state;
+        if ($endKnown && ($overdue || ($state === 'LÄUFT AUF' && $open) || ($state === 'LÄUFT ZU' && $close))) {
+            $displayState = $open ? 'AUF' : 'ZU';
+        }
+        $signal = match ($displayState) {
             'AUF' => 2,
             'ZU' => 4,
             'LÄUFT AUF' => 1,
             'LÄUFT ZU' => 3,
             default => 0
         };
-        $estimate = $this->Estimate($state, $positionValid, $open, $close);
-        if ($moving && $positionValid) $estimate['positionEstimateUntil'] = $now + 4;
+        $transientOverlap = $online && $validEnds && !$open && !$close && $motionValid && $up && $down;
+        $estimate = $this->Estimate($displayState, $positionValid, $open, $close,
+            $this->PositionSourceSignature(), $transientOverlap);
+        if (in_array($displayState, ['LÄUFT AUF','LÄUFT ZU'], true) && $positionValid) $estimate['positionEstimateUntil'] = $now + 4;
+        // Last estimate is explicitly historical, never a motor-control input.
+        // Persist through normal snapshots and keep it available after restart.
+        $previous = json_decode($this->ReadAttributeString('LastSnapshot'), true);
+        $lastPercent = $estimate['positionPercent'] >= 0 ? $estimate['positionPercent'] :
+            (is_array($previous) ? ($previous['positionLastPercent'] ?? $previous['positionPercent'] ?? -1) : -1);
+        $estimate['positionLastPercent'] = is_int($lastPercent) && $lastPercent >= 0 && $lastPercent <= 100 ? $lastPercent : -1;
         return array_merge($estimate, $this->LampSnapshot(), [
             'enabled' => $enabled,
             'online' => $online,
             'ready' => $ready,
-            'position' => $state,
+            'position' => $displayState,
             'signal' => $positionValid ? $signal : 0,
             'positionKnown' => $positionValid,
-            'heartbeat' => ($moving || $this->ReadAttributeInteger('LampUntil') + 3 > $now) ? $now : intdiv($now, 10) * 10,
+            'heartbeat' => ($moving || $this->ReadAttributeInteger('LampUntil') + 3 > $now || $this->ReadAttributeBoolean('LampStopPending')) ? $now : intdiv($now, 2) * 2,
             'blinkPeriodMs' => 1600,
             'warning' => $warning,
             'source' => 'JVSchiebetor'
@@ -443,18 +502,42 @@ class JVSchiebetor extends IPSModule
 
     public function Refresh(): void
     {
+        $this->PublishSnapshot(false);
+    }
+
+    private function PublishSnapshot(bool $force): void
+    {
         $snapshot = $this->Snapshot();
-        $data = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-        if ($data !== $this->ReadAttributeString('LastSnapshot')) {
-            $this->WriteAttributeString('LastSnapshot', $data);
-            $this->UpdateVisualizationValue($data);
-        }
         $moving = in_array($snapshot['position'], ['LÄUFT AUF', 'LÄUFT ZU'], true);
-        $this->SetTimerInterval('Watchdog', ($moving || $snapshot['lampPhase'] !== 'idle') ? 1000 : 2000);
+        $interval = ($moving || $snapshot['lampPhase'] !== 'idle') ? 1000 : 2000;
+        // Do not repeatedly restart the watchdog on every incoming variable update.
+        if ((int)$this->GetBuffer('LiveWatchdogInterval') !== $interval) {
+            $this->SetTimerInterval('Watchdog', $interval);
+            $this->SetBuffer('LiveWatchdogInterval', (string)$interval);
+        }
+        $data = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($data === false) return;
+        $last = $this->ReadAttributeString('LastSnapshot');
+        $retry = $this->GetBuffer('LivePublishRetry') === '1';
+        // Keep the latest observed state independent of the delivery result.
+        if ($data !== $last) $this->WriteAttributeString('LastSnapshot', $data);
+        if ($force || $retry || $data !== $last) {
+            $this->SetBuffer('LivePublishRetry', $this->UpdateVisualizationValue($data) ? '0' : '1');
+        }
     }
 
     public function RequestAction($Ident, $Value)
     {
+        // Read-only refresh; no motor/relay requests or changes to configuration.
+        if ($Ident === 'LiveStatus') {
+            if ($Value !== 'refresh') throw new Exception('Unbekannte Statusaktion');
+            $now = microtime(true);
+            $last = (float)$this->GetBuffer('LiveStatusRequestAt');
+            if ($last > 0 && $now >= $last && $now - $last < 0.25) return;
+            $this->SetBuffer('LiveStatusRequestAt', (string)$now);
+            $this->PublishSnapshot(true);
+            return;
+        }
         if ($Ident === 'WarningLamp') {
             if ($Value !== 'start' && $Value !== 'stop') throw new Exception('Unbekannte Warnleuchtenaktion');
             $this->WarningLamp($Value === 'start');
