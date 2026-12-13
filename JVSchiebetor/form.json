@@ -102,6 +102,11 @@
       "type": "Button",
       "caption": "Status neu einlesen (keine Bewegung)",
       "onClick": "JVS_Refresh($id);"
+    },
+    {
+      "type": "Button",
+      "caption": "LIGI-Diagnose – Senden an ChatGPT (nur lesen)",
+      "onClick": "echo JVS_ChatGPTDiagnosticReport($id);"
     }
   ]
 }

@@ -86,3 +86,7 @@ Nur Visu-Textkorrektur: kein Warnleuchten-Text und kein technischer Fehler-Toolt
 ## 0.2.8 / Build 11 – Live-Prozesssicherheit
 
 Fester 1-s-Watchdog, 2-s-Lebenszeichen bei Stillstand. Monotone `liveSeq`, alte und doppelte Frames werden ignoriert. Read-only Statusbestätigung mit Client-Token beim Öffnen, nach Standby und Verbindungsabbruch; AUF/ZU erst bei bestätigtem Status, manuelles STOP ohne zusätzliche Sperre. Keine automatische Wiederholung von Fahrbefehlen. Identische direkt aufeinanderfolgende AUF-/ZU-Anforderungen innerhalb 400 ms werden clientseitig verworfen; Richtungswechsel und STOP nicht verzögert. Alte Notbetriebsrevisionen können die Bediensperre nicht aufheben. Unverändertes Layout, PHP-Fahr-/Notbetriebslogik, Positionsschätzung und Diagnose. Keine neuen Einstellungen.
+
+## 0.2.9 / Build 12 – LIGI-Bericht für ChatGPT
+
+Instanzkonfiguration: Button „LIGI-Diagnose – Senden an ChatGPT (nur lesen)“. Erzeugt auf Anforderung einen kopierbaren Textbericht aus den vorhandenen 14-Tage-Variablen, aktuellen Rohwerten und dem zuletzt publizierten Modulstatus. Beobachtete GRUEN/ROT-Wechsel, Zeitabschnitte, Torposition, Online-Ausfälle, zeitliche Nähe (±10 s) und vollständige erhaltene LIGI-/Notbetriebsverläufe. SW3-Flanken getrennt gezählt; unvollständige Abschnitte ausdrücklich markiert. Kein Upload, kein neuer Speicher, keine zusätzlichen Abfragen oder Timer. Keine Änderung von Visualisierung, Statusversand, Fahrbefehlen, Freigaben oder Diagnoseaufzeichnung.

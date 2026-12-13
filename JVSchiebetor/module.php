@@ -531,6 +531,39 @@ class JVSchiebetor extends IPSModule
         }
     }
 
+    // On-demand report, no Refresh(), Snapshot(), RPC, timer or write calls.
+    public function ChatGPTDiagnosticReport(): string
+    {
+        require_once __DIR__.'/ChatGPTDiagnostic.php';
+        $logs = [];
+        foreach (['DiagnosisLigi','DiagnosisLamp'] as $ident) {
+            try {
+                $var = $this->GetIDForIdent($ident);
+                $logs[$ident] = $var > 0 && IPS_VariableExists($var) ? GetValueString($var) : '';
+            } catch (Throwable $e) {
+                $logs[$ident] = '';
+            }
+        }
+        $last = json_decode($this->ReadAttributeString('LastSnapshot'),true);
+        $current = [
+            'SW3'=>$this->DiagBool($this->ReadPropertyInteger('LigiVariable')),
+            'status_shelly_online'=>$this->FeedbackOnline(),
+            'tor_shelly_online'=>$this->Online(),
+            'endlage_auf'=>$this->DiagBool($this->ReadPropertyInteger('EndOpenVariable')),
+            'endlage_zu'=>$this->DiagBool($this->ReadPropertyInteger('EndCloseVariable')),
+            'fahrt_auf'=>$this->DiagBool($this->ReadPropertyInteger('MotionOpenVariable')),
+            'fahrt_zu'=>$this->DiagBool($this->ReadPropertyInteger('MotionCloseVariable')),
+            'O1'=>$this->DiagBool(17910),
+            'letzter_modulstatus'=>$last['position']??null,
+            'letzter_modul_prozentwert'=>$last['positionPercent']??null,
+            'letzter_modul_heartbeat'=>$last['heartbeat']??null,
+            'notbetrieb_letzter_modulstatus'=>$last['lampPhase']??null,
+            'notbetrieb_fehler'=>$this->ReadAttributeString('LampError')
+        ];
+        return JVSchiebetorReport::Build($this->InstanceID,'0.2.9 / Build 12',
+            $logs['DiagnosisLigi'],$logs['DiagnosisLamp'],$current,time());
+    }
+
     public function Refresh(): void
     {
         $this->PublishSnapshot(false);
