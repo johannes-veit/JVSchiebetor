@@ -174,11 +174,12 @@
     if(ligi.dataset.mode!==mode)ligi.dataset.mode=mode;
     let label=mode==='active'?'Lichtgitter – Notbetrieb':mode==='after'?'Lichtgitter – Nachlauf':mode==='ok'?'Lichtgitter OK':mode==='fault'?'Lichtgitter unterbrochen':'Lichtgitter unbekannt';
     if (!isFresh || (inWindow&&raw==='unknown'))label+=' – Offline';
-    else if(mode==='active'&&latest.lampOn!==true)label+=' – Warnleuchte '+(latest.lampOn===false?'AUS':'unbekannt');
-    if(isFresh&&latest.lampError)label+=
-      phase==='idle'&&latest.lampOn===false?' – Warnleuchte: letzter Fehler':' – Warnleuchte: Fehler';
+    // Only current faults are shown generically; technical details stay in diagnostics.
+    if(isFresh && ((inWindow && latest.lampError) ||
+        (mode==='active' && latest.lampOn!==true) ||
+        (phase==='idle' && latest.lampOn===true && latest.lampError)))label+=' – Fehler';
     put(heading,label);
-    flag(heading,'title',isFresh ? latest.lampError||'' : '');
+    flag(heading,'title','');
     put(lampTime,mode==='active'?String(Math.floor(remaining/60)).padStart(2,'0')+':'+String(remaining%60).padStart(2,'0'):'');
     flag(lampStart,'hidden',!(raw==='fault'&&!inWindow));
     flag(lampStart,'disabled',!isFresh||stopping||!latest.lampEnabled||latest.lampOn!==false||Date.now()-actionAt<2500);

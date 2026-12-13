@@ -42,5 +42,15 @@ check(stop.hidden&&node('.jvs-ligi-start').hidden,'three-second after-phase hide
 msg({ligiRaw:'fault',lampPhase:'idle',lampOn:false,lampStopRevision:1,lampCanStop:false});
 check(!node('.jvs-ligi-start').hidden&&!node('.jvs-ligi-start').disabled,'fault button returns');
 run();check(timers.size===1&&root.buttons[0].listeners.get('click').size===1,'reinitialization cleans old timer and handlers');
+msg({ligiRaw:'ok',lampPhase:'idle',lampOn:false,lampError:'RPC timeout'});
+check(ligi().querySelector('.jvs-ligi-state').textContent==='Lichtgitter OK','historical fault stays in diagnostics');
+msg({ligiRaw:'fault',lampPhase:'idle',lampOn:false,lampError:'RPC timeout'});
+check(ligi().querySelector('.jvs-ligi-state').textContent==='Lichtgitter unterbrochen','raw fault unchanged');
+msg({ligiRaw:'ok',lampPhase:'active',lampOn:true,lampError:'RPC timeout'});
+check(ligi().querySelector('.jvs-ligi-state').textContent==='Lichtgitter – Notbetrieb – Fehler','current error generic');
+msg({ligiRaw:'ok',lampPhase:'active',lampOn:false,lampError:''});
+check(ligi().querySelector('.jvs-ligi-state').textContent==='Lichtgitter – Notbetrieb – Fehler','active output mismatch generic');
+msg({ligiRaw:'ok',lampPhase:'idle',lampOn:true,lampError:'RPC timeout'});
+check(ligi().querySelector('.jvs-ligi-state').textContent==='Lichtgitter OK – Fehler'&&!ligi().querySelector('.jvs-ligi-state').title,'unresolved fault visible, no technical tooltip');
 root.isConnected=false;tick(250);check(timers.size===0&&!win.handleMessage,'removed tile cleans itself');
 console.log('Visual live simulation passed.');

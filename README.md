@@ -78,3 +78,7 @@ Physische Endlagen des ursprünglichen erreichbaren Shelly bleiben auch bei gest
 ## 0.2.6 / Build 9 – passive Diagnose
 
 Zwei automatisch angelegte Textvariablen `DiagnosisLigi` und `DiagnosisLamp`. JSON-Zeilen mit Zeitstempel Europe/Berlin, SW3-Flanken, relevanten Torzustandsänderungen, Endlagen, Positionsschätzung, Erreichbarkeit, O1 und Warnleuchtenphase; Ereigniswert und nachträglich gelesener Kontext werden unterschieden. RPC-Aufruf/-Antwort, HTTP, Laufzeit, cURL-/RPC-Fehler, ausgewählte Rückgabefelder, Abschaltversuche und Bestätigung. Maximal 128 KiB pro Variable, höchstens 14 Tage (stündliche Bereinigung während laufendem Symcon, bei jedem Logeintrag zusätzlich); bei hoher Ereignisrate älteste Einträge zuerst verwerfen. Keine Archivierung der neuen Textvariablen aktivieren. Historische Warnleuchtenfehler werden in der LIGI-Überschrift ausdrücklich benannt, nicht automatisch gelöscht. Keine Änderung von Torbefehlen, Sicherheitskreisen, Warnleuchten-Schaltlogik, Positionsschätzung oder Live-Zeitsteuerung. Diagnose startet ab Installation, kein rückwirkender Verlauf.
+
+## 0.2.7 / Build 10
+
+Nur Visu-Textkorrektur: kein Warnleuchten-Text und kein technischer Fehler-Tooltip in der Kachel. Bei beendetem Notbetrieb und O1 AUS wird ein früherer Fehler nur in der Diagnose dokumentiert. Aktuelle Fehler bleiben ohne technische Bezeichnung als „Fehler“ erkennbar. Keine Änderung der PHP-Steuerung, Diagnose, Position, Timer oder Freigaben.
