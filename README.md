@@ -82,3 +82,7 @@ Zwei automatisch angelegte Textvariablen `DiagnosisLigi` und `DiagnosisLamp`. JS
 ## 0.2.7 / Build 10
 
 Nur Visu-Textkorrektur: kein Warnleuchten-Text und kein technischer Fehler-Tooltip in der Kachel. Bei beendetem Notbetrieb und O1 AUS wird ein früherer Fehler nur in der Diagnose dokumentiert. Aktuelle Fehler bleiben ohne technische Bezeichnung als „Fehler“ erkennbar. Keine Änderung der PHP-Steuerung, Diagnose, Position, Timer oder Freigaben.
+
+## 0.2.8 / Build 11 – Live-Prozesssicherheit
+
+Fester 1-s-Watchdog, 2-s-Lebenszeichen bei Stillstand. Monotone `liveSeq`, alte und doppelte Frames werden ignoriert. Read-only Statusbestätigung mit Client-Token beim Öffnen, nach Standby und Verbindungsabbruch; AUF/ZU erst bei bestätigtem Status, manuelles STOP ohne zusätzliche Sperre. Keine automatische Wiederholung von Fahrbefehlen. Identische direkt aufeinanderfolgende AUF-/ZU-Anforderungen innerhalb 400 ms werden clientseitig verworfen; Richtungswechsel und STOP nicht verzögert. Alte Notbetriebsrevisionen können die Bediensperre nicht aufheben. Unverändertes Layout, PHP-Fahr-/Notbetriebslogik, Positionsschätzung und Diagnose. Keine neuen Einstellungen.

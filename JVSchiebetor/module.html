@@ -115,12 +115,19 @@
   const lampStop = root.querySelector('.jvs-ligi-stop');
   const effectClasses = ['jvs-yellow-flash','jvs-green','jvs-red-flash','jvs-red'];
   const validPositions = ['AUF','ZU','LÄUFT AUF','LÄUFT ZU','GESTOPPT'];
-  // 2 s server heartbeat in idle, 1 s moving. Tolerate several delayed ticks.
+  // Fixed 1 s server monitor, 2 s idle heartbeat.
   const STALE_MS = 8000;
   let latest = null;
   let receivedAt = 0;
   let lastRequestAt = -Infinity;
   let needsRequest = true;
+  let lastSequence = -1;
+  let awaitingSync = false;
+  let syncToken = '';
+  let requestCounter = 0;
+  let lastCommand = '';
+  let lastCommandAt = -Infinity;
+  const clientToken = Math.random().toString(36).slice(2,12);
   let suspended = false;
   let networkLost = false;
   let disposed = false;
@@ -157,7 +164,11 @@
     if (now>=lastRequestAt && now-lastRequestAt<1000) return;
     lastRequestAt=now;
     needsRequest=false;
-    try { requestAction('LiveStatus','refresh'); }
+    if(awaitingSync && !syncToken)syncToken=clientToken+'-'+(++requestCounter).toString(36);
+    try {
+      const result=requestAction('LiveStatus',awaitingSync?'refresh:'+syncToken:'refresh');
+      if(result&&typeof result.catch==='function')result.catch(()=>{if(!disposed)needsRequest=true;});
+    }
     catch(e) { needsRequest=true; console.warn('JVS: Statusanforderung nicht verfügbar',e); }
   }
   function renderLigi(isFresh) {
@@ -165,8 +176,10 @@
     const raw=isFresh ? latest.ligiRaw : 'unknown';
     const phase=latest.lampPhase || 'idle';
     const inWindow=phase==='active'||phase==='after';
-    if (stopSentAt && (latest.lampStopPending || Number(latest.lampStopRevision)!==stopRevision ||
-        !latest.lampCanStop || Date.now()-stopSentAt>10000)) stopSentAt=0;
+    const revision=Number(latest.lampStopRevision);
+    if(stopSentAt && (Date.now()-stopSentAt>10000 ||
+        (revision>=stopRevision && !latest.lampStopPending &&
+          (revision>stopRevision || !latest.lampCanStop))))stopSentAt=0;
     const stopping=latest.lampStopPending===true || stopSentAt>0;
     const since=Math.max(0,Math.floor((Date.now()-receivedAt)/1000));
     const remaining=Math.max(0,Number(latest.lampRemaining||0)-since);
@@ -182,7 +195,7 @@
     flag(heading,'title','');
     put(lampTime,mode==='active'?String(Math.floor(remaining/60)).padStart(2,'0')+':'+String(remaining%60).padStart(2,'0'):'');
     flag(lampStart,'hidden',!(raw==='fault'&&!inWindow));
-    flag(lampStart,'disabled',!isFresh||stopping||!latest.lampEnabled||latest.lampOn!==false||Date.now()-actionAt<2500);
+    flag(lampStart,'disabled',!isFresh||awaitingSync||stopping||!latest.lampEnabled||latest.lampOn!==false||Date.now()-actionAt<2500);
     flag(lampStop,'hidden',!isFresh||(!latest.lampCanStop&&!stopping));
     flag(lampStop,'disabled',!isFresh||stopping);
     put(lampStop,stopping?'Wird beendet …':'Notbetrieb beenden');
@@ -217,7 +230,7 @@
     put(etaText,measured&&moving&&Number.isInteger(remaining)&&remaining>=0?
       (remaining===0?'Endlage erwartet':(pos==='LÄUFT AUF'?'Offen in ':'Geschlossen in ')+remaining+' s'):
       (known&&moving&&!measured?'Endlage zur Referenz anfahren':''));
-    const ready=isFresh&&s.enabled===true&&s.online===true&&s.ready===true;
+    const ready=isFresh&&!awaitingSync&&s.enabled===true&&s.online===true&&s.ready===true;
     // Do not remove the manual STOP option merely because visual telemetry is
     // delayed. The existing server-side checks still apply to every STOP.
     const canStop=s.enabled===true&&s.online===true;
@@ -234,10 +247,16 @@
     if(!s||typeof s!=='object'||!validPositions.includes(s.position)||
       typeof s.online!=='boolean'||typeof s.enabled!=='boolean'||
       typeof s.ready!=='boolean'||typeof s.positionKnown!=='boolean')return;
+    const seq=Number(s.liveSeq);
+    if(typeof s.liveSeq!=='string'||!Number.isSafeInteger(seq)||seq<0||seq<=lastSequence)return;
+    if(latest&&Number.isInteger(s.lampStopRevision)&&Number.isInteger(latest.lampStopRevision)&&
+       s.lampStopRevision<latest.lampStopRevision)return;
+    lastSequence=seq;
     latest=s;
     receivedAt=Date.now();
     networkLost=false;
-    needsRequest=false;
+    if(awaitingSync&&syncToken&&s.liveReply===syncToken){awaitingSync=false;syncToken='';}
+    needsRequest=awaitingSync;
     if(goodPercent(s.positionPercent)&&s.positionKnown&&s.online)lastPercent=s.positionPercent;
     else if(goodPercent(s.positionLastPercent))lastPercent=s.positionLastPercent;
     render();
@@ -248,7 +267,7 @@
     catch(e){console.error('JVSchiebetor: Statusnachricht ungültig',e);}
   }
   function lampAction(value){
-    if(!fresh()||typeof requestAction!=='function')return;
+    if(!fresh()||(value==='start'&&awaitingSync)||typeof requestAction!=='function')return;
     if(value==='stop'){stopSentAt=Date.now();stopRevision=Number(latest.lampStopRevision);}
     else actionAt=Date.now();
     render();
@@ -258,22 +277,31 @@
   listen(lampStart,'click',()=>{if(!lampStart.disabled)lampAction('start');});
   listen(lampStop,'click',()=>{if(!lampStop.disabled)lampAction('stop');});
   buttons.forEach(b=>listen(b,'click',()=>{
-    if(b.disabled||typeof requestAction!=='function'||(b.dataset.jvsCommand!=='STOP'&&!fresh()))return;
-    requestAction('Command',b.dataset.jvsCommand);
+    const command=b.dataset.jvsCommand;
+    if(b.disabled||typeof requestAction!=='function'||(command!=='STOP'&&(!fresh()||awaitingSync)))return;
+    const now=Date.now();
+    if(command!=='STOP'&&command===lastCommand&&now>=lastCommandAt&&now-lastCommandAt<400)return;
+    lastCommand=command;
+    lastCommandAt=now;
+    requestAction('Command',command);
   }));
-  function suspend(){suspended=true;}
+  function suspend(){suspended=true;awaitingSync=true;syncToken='';}
   function resume(){
     if(disposed||document.hidden===true)return;
+    const wasSuspended=suspended;
     suspended=false;
-    needsRequest=true;
+    if(wasSuspended||networkLost){
+      awaitingSync=true;
+      needsRequest=true;
+    }else if(!fresh())needsRequest=true;
     render();
-    requestLive();
+    if(needsRequest)requestLive();
   }
   listen(document,'visibilitychange',()=>{if(document.hidden)suspend();else resume();});
   listen(window,'pagehide',suspend);
   listen(window,'pageshow',resume);
   listen(window,'online',resume);
-  listen(window,'offline',()=>{networkLost=true;needsRequest=true;render();});
+  listen(window,'offline',()=>{networkLost=true;awaitingSync=true;syncToken='';needsRequest=true;render();});
   listen(window,'focus',resume);
   function cleanup(){
     if(disposed)return;
@@ -287,9 +315,10 @@
     if(root.isConnected===false){cleanup();return;}
     if(suspended||document.hidden===true)return;
     render();
-    if(needsRequest||!fresh()){
+    if(needsRequest||awaitingSync||!fresh()){
+      if(!fresh()&&!awaitingSync){awaitingSync=true;syncToken='';}
       const age=Date.now()-lastRequestAt;
-      if(age<0||age>=3000)requestLive();
+      if(age<0||age>=(awaitingSync?1500:3000))requestLive();
     }
   }
   window.__jvsLiveCleanup=cleanup;
@@ -297,7 +326,9 @@
   // Initial status is embedded by GetVisualizationTile, so rendering never waits
   // for another round trip. Register receiver before requesting a fresh snapshot.
   show(initial);
+  awaitingSync=true;
   needsRequest=true;
+  render();
   requestLive();
   timer=setInterval(tick,250);
 })();

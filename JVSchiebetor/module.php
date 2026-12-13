@@ -536,11 +536,22 @@ class JVSchiebetor extends IPSModule
         $this->PublishSnapshot(false);
     }
 
-    private function PublishSnapshot(bool $force): void
+    private function LiveFrame(array $snapshot, string $reply = ''): array
+    {
+        $previous = json_decode($this->ReadAttributeString('LastSnapshot'), true);
+        $seq = max(floor(microtime(true)*1000000),
+            (float)$this->GetBuffer('LiveSequence')+1,
+            (float)($previous['liveSeq']??0)+1);
+        $snapshot['liveSeq'] = sprintf('%.0f', $seq);
+        $this->SetBuffer('LiveSequence', $snapshot['liveSeq']);
+        if ($reply !== '') $snapshot['liveReply'] = $reply;
+        return $snapshot;
+    }
+
+    private function PublishSnapshot(bool $force, string $reply = ''): void
     {
         $snapshot = $this->Snapshot();
-        $moving = in_array($snapshot['position'], ['LÄUFT AUF', 'LÄUFT ZU'], true);
-        $interval = ($moving || $snapshot['lampPhase'] !== 'idle') ? 1000 : 2000;
+        $interval = 1000;
         // Do not repeatedly restart the watchdog on every incoming variable update.
         if ((int)$this->GetBuffer('LiveWatchdogInterval') !== $interval) {
             $this->SetTimerInterval('Watchdog', $interval);
@@ -548,12 +559,18 @@ class JVSchiebetor extends IPSModule
         }
         $data = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         if ($data === false) return;
-        $last = $this->ReadAttributeString('LastSnapshot');
+        $last = json_decode($this->ReadAttributeString('LastSnapshot'), true);
+        if (is_array($last)) unset($last['liveSeq'], $last['liveReply']);
+        $changed = $data !== json_encode($last, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         $retry = $this->GetBuffer('LivePublishRetry') === '1';
-        // Keep the latest observed state independent of the delivery result.
-        if ($data !== $last) $this->WriteAttributeString('LastSnapshot', $data);
-        if ($force || $retry || $data !== $last) {
-            $this->SetBuffer('LivePublishRetry', $this->UpdateVisualizationValue($data) ? '0' : '1');
+        if ($force || $retry || $changed) {
+            $frame = $this->LiveFrame($snapshot, $reply);
+            $wire = json_encode($frame, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+            if ($wire !== false) {
+                unset($frame['liveReply']);
+                $this->WriteAttributeString('LastSnapshot', json_encode($frame, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+                $this->SetBuffer('LivePublishRetry', $this->UpdateVisualizationValue($wire) ? '0' : '1');
+            }
         }
         $this->DiagObserve($snapshot);
     }
@@ -562,12 +579,17 @@ class JVSchiebetor extends IPSModule
     {
         // Read-only refresh; no motor/relay requests or changes to configuration.
         if ($Ident === 'LiveStatus') {
-            if ($Value !== 'refresh') throw new Exception('Unbekannte Statusaktion');
+            $reply = '';
+            if ($Value !== 'refresh') {
+                if (!is_string($Value) || !preg_match('/^refresh:([a-z0-9-]{1,64})$/D', $Value, $match))
+                    throw new Exception('Unbekannte Statusaktion');
+                $reply = $match[1];
+            }
             $now = microtime(true);
             $last = (float)$this->GetBuffer('LiveStatusRequestAt');
             if ($last > 0 && $now >= $last && $now - $last < 0.25) return;
             $this->SetBuffer('LiveStatusRequestAt', (string)$now);
-            $this->PublishSnapshot(true);
+            $this->PublishSnapshot(true, $reply);
             return;
         }
         if ($Ident === 'WarningLamp') {
@@ -601,7 +623,7 @@ class JVSchiebetor extends IPSModule
     {
         $html = @file_get_contents(__DIR__ . '/module.html');
         if ($html === false) return '<p>JVSchiebetor: module.html fehlt.</p>';
-        $data = json_encode($this->Snapshot(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG |
+        $data = json_encode($this->LiveFrame($this->Snapshot()), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG |
             JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE);
         return str_replace('__JVS_INITIAL__', $data === false ? '{}' : $data, $html);
     }
