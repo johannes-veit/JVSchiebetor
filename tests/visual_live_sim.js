@@ -93,5 +93,47 @@ for(let i=0;i<1000;i++){msg({position:'LÄUFT AUF',signal:1,positionPercent:75,p
 check(node('.jvs-state').textContent==='GESTOPPT'&&node('.jvs-percent').textContent==='74 %'&&calls.length===n,'2000 quick messages no extra requests');
 for(let i=0;i<50;i++)run();
 check(timers.size===1&&root.buttons[0].listeners.get('click').size===1,'50 reloads no duplicate timers or handlers');
+// Smooth display uses the exact server motion profile and never controls the gate.
+msg();
+const openModel={direction:'LÄUFT AUF',anchor:100,distance:100,elapsed:10,
+  profile:{accel:2,decel:5,cruise:25.5,speed:1,units:29,duration:32.5}};
+const movingOpen={position:'LÄUFT AUF',signal:1,positionPercent:69,positionRemaining:23,positionEstimateUntil:123,positionProjection:openModel};
+msg(movingOpen);
+const requestsBeforeProjection=calls.length;
+check(node('.jvs-percent').textContent==='69 %'&&node('.jvs-eta').textContent==='Offen in 23 s','server model initial display');
+tick(1000);
+check(node('.jvs-percent').textContent==='66 %'&&node('.jvs-eta').textContent==='Offen in 22 s','position and seconds continue locally');
+tick(1000);
+check(node('.jvs-percent').textContent==='62 %'&&node('.jvs-eta').textContent==='Offen in 21 s','second missing server tick bridged');
+tick(1000);
+check(node('.jvs-percent').textContent==='59 %'&&node('.jvs-eta').textContent==='Offen in 20 s','third second bridged');
+tick(1000);
+check(node('.jvs-percent').textContent==='59 %'&&node('.jvs-eta').textContent==='Offen in 20 s'&&calls.length===requestsBeforeProjection,'projection frozen at three seconds without extra requests');
+msg({position:'GESTOPPT',signal:0,positionPercent:64,positionRemaining:-1,positionProjection:openModel});
+tick(2000);
+check(node('.jvs-percent').textContent==='64 %'&&node('.jvs-eta').textContent==='','STOP immediately replaces projection');
+const closeModel={direction:'LÄUFT ZU',anchor:0,distance:100,elapsed:10,
+  profile:{accel:2,decel:5,cruise:36.5,speed:1,units:40,duration:43.5}};
+msg({position:'LÄUFT ZU',signal:3,positionPercent:23,positionRemaining:34,positionEstimateUntil:123,positionProjection:closeModel});
+tick(2000);
+check(node('.jvs-percent').textContent==='28 %'&&node('.jvs-eta').textContent==='Geschlossen in 32 s','closing uses closing profile');
+msg({...movingOpen,positionProjection:{...openModel,elapsed:32},positionPercent:1,positionRemaining:1});
+tick(2000);
+check(node('.jvs-percent').textContent==='1 %'&&node('.jvs-eta').textContent==='Endlage erwartet','projection cannot announce physical open end');
+msg({position:'AUF',signal:2,positionPercent:0,positionProjection:openModel});
+check(node('.jvs-percent').textContent==='0 %'&&node('.jvs-eta').textContent==='','actual physical end replaces projection');
+msg({...movingOpen,positionProjection:{...openModel,profile:{...openModel.profile,units:0}}});
+tick(2000);check(node('.jvs-percent').textContent==='69 %','invalid projection safely falls back');
+msg({...movingOpen,positionPercent:100,positionProjection:openModel});
+tick(2000);check(node('.jvs-percent').textContent==='100 %','departure end stays authoritative');
+msg(movingOpen);win.emit('offline');
+check(node('.jvs-percent').textContent==='69 % (zuletzt)','offline displays last server value, not projected value');
+tick(2000);win.emit('online');msg(movingOpen);
+doc.hidden=true;doc.emit('visibilitychange');tick(2500);doc.hidden=false;doc.emit('visibilitychange');
+check(node('.jvs-percent').textContent==='69 %'&&root.buttons[0].disabled,'resume awaiting confirmation does not project');
+msg(movingOpen);tick(1000);
+check(node('.jvs-percent').textContent==='66 %','projection restarts after confirmed sync');
+msg({position:'GESTOPPT',signal:0,positionKnown:false,positionPercent:-1,positionLastPercent:65,positionProjection:openModel});
+check(node('.jvs-percent').textContent==='65 % (zuletzt)','unknown position never projected');
 root.isConnected=false;tick(250);check(timers.size===0&&!win.handleMessage,'removed tile cleans itself');
 console.log('Visual live simulation passed.');

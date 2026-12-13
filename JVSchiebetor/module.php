@@ -229,8 +229,20 @@ class JVSchiebetor extends IPSModule
         $percent = $open ? 0 : ($close ? 100 : ($p < 0 ? -1 : max(1,min(99,(int)round($p)))));
         $remaining = $moving && $p >= 0.0 ?
             max(0,(int)ceil((float)$e['profile']['duration'] - ($now - (float)$e['at']))) : -1;
-        return ['positionPercent'=>$percent,'positionRemaining'=>$remaining,
+        $result = ['positionPercent'=>$percent,'positionRemaining'=>$remaining,
             'positionEstimateUntil'=>in_array($state, $motionStates, true) ? time()+4 : 0];
+        // Optional presentation-only projection, derived from the exact server model.
+        // Never project through an asserted physical end switch or unknown position.
+        if ($moving && $p >= 0.0 && !$open && !$close && $e['distance'] > 0.0) {
+            $result['positionProjection'] = [
+                'direction'=>$state,
+                'anchor'=>(float)$e['anchor'],
+                'distance'=>(float)$e['distance'],
+                'elapsed'=>max(0.0, $now-(float)$e['at']),
+                'profile'=>$e['profile']
+            ];
+        }
+        return $result;
     }
 
     private function PositionSourceSignature(): string
@@ -560,7 +572,7 @@ class JVSchiebetor extends IPSModule
             'notbetrieb_letzter_modulstatus'=>$last['lampPhase']??null,
             'notbetrieb_fehler'=>$this->ReadAttributeString('LampError')
         ];
-        return JVSchiebetorReport::Build($this->InstanceID,'0.2.9 / Build 12',
+        return JVSchiebetorReport::Build($this->InstanceID,'0.2.10 / Build 13',
             $logs['DiagnosisLigi'],$logs['DiagnosisLamp'],$current,time());
     }
 

@@ -117,6 +117,8 @@
   const validPositions = ['AUF','ZU','LÄUFT AUF','LÄUFT ZU','GESTOPPT'];
   // Fixed 1 s server monitor, 2 s idle heartbeat.
   const STALE_MS = 8000;
+  // Display only: bridge at most three seconds of delivery jitter.
+  const PROJECTION_MS = 3000;
   let latest = null;
   let receivedAt = 0;
   let lastRequestAt = -Infinity;
@@ -200,6 +202,30 @@
     flag(lampStop,'disabled',!isFresh||stopping);
     put(lampStop,stopping?'Wird beendet …':'Notbetrieb beenden');
   }
+  function projected(s) {
+    const fallback={percent:s.positionPercent,remaining:s.positionRemaining};
+    const m=s.positionProjection;
+    const age=Date.now()-receivedAt;
+    if(awaitingSync||suspended||!m||typeof m!=='object'||m.direction!==s.position||
+       !['LÄUFT AUF','LÄUFT ZU'].includes(s.position)||age<0||
+       !goodPercent(s.positionPercent)||s.positionPercent===0||s.positionPercent===100)return fallback;
+    const q=m.profile;
+    if(!q||![m.anchor,m.distance,m.elapsed,q.accel,q.decel,q.cruise,q.speed,q.units,q.duration].every(Number.isFinite)||
+       m.anchor<0||m.anchor>100||m.distance<=0||m.distance>100||m.elapsed<0||
+       q.accel<=0||q.decel<=0||q.cruise<0||q.speed<=0||q.speed>1||q.units<=0||
+       q.duration<=0||q.duration>60||
+       Math.abs(q.duration-q.accel-q.cruise-q.decel)>0.001)return fallback;
+    const t=Math.max(0,Math.min(q.duration,m.elapsed+Math.min(age,PROJECTION_MS)/1000));
+    let fraction;
+    if(t<q.accel)fraction=q.speed*t*t/(2*q.accel*q.units);
+    else if(t<=q.accel+q.cruise)fraction=q.speed*(t-q.accel/2)/q.units;
+    else fraction=1-q.speed*(q.duration-t)**2/(2*q.decel*q.units);
+    if(!Number.isFinite(fraction))return fallback;
+    fraction=Math.max(0,Math.min(1,fraction));
+    const p=Math.round(m.anchor+(s.position==='LÄUFT AUF'?-1:1)*m.distance*fraction);
+    // Exact 0/100 only from a new server frame confirming the physical end.
+    return {percent:Math.max(1,Math.min(99,p)),remaining:Math.max(0,Math.ceil(q.duration-t))};
+  }
   function render() {
     if(disposed||!latest)return;
     const s=latest;
@@ -225,8 +251,9 @@
       put(positionText,visualPos==='LETZTER STAND'?'LETZTER\nSTAND':visualPos.replace('LÄUFT ','LÄUFT\n'));
       shownPosition=visualPos;
     }
-    put(percentText,measured?s.positionPercent+' %':historical?lastPercent+' % (zuletzt)':'– %');
-    const remaining=s.positionRemaining;
+    const display=measured&&moving?projected(s):{percent:s.positionPercent,remaining:s.positionRemaining};
+    put(percentText,measured?display.percent+' %':historical?lastPercent+' % (zuletzt)':'– %');
+    const remaining=display.remaining;
     put(etaText,measured&&moving&&Number.isInteger(remaining)&&remaining>=0?
       (remaining===0?'Endlage erwartet':(pos==='LÄUFT AUF'?'Offen in ':'Geschlossen in ')+remaining+' s'):
       (known&&moving&&!measured?'Endlage zur Referenz anfahren':''));
