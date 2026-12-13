@@ -91,6 +91,10 @@
     {
       "type": "Label",
       "caption": "O1 am Status-Shelly: Detached, Start AUS, Auto-ON AUS, Auto-OFF AUS. Symcon übermittelt 300 s als einmaligen Abschalttimer. Der Button schaltet nur die rote Warnleuchte; Schutz bleibt aktiv."
+    },
+    {
+      "type": "Label",
+      "caption": "Diagnose: Die beiden Textvariablen unter der Instanz dokumentieren LIGI-/Torstatus und Warnleuchten-RPC. 14 Tage, maximal 128 KiB je Variable. Keine Archivierung dieser Textvariablen aktivieren."
     }
   ],
   "actions": [

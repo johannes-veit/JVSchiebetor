@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/Diagnostics.php';
+
 /**
  * JVSchiebetor: HTML-SDK-Kachel für vorhandene Schiebetorsteuerung.
  * Befehle ausschließlich über die bereits vorhandenen IP-Symcon-Skripte.
@@ -8,6 +10,7 @@ declare(strict_types=1);
  */
 class JVSchiebetor extends IPSModule
 {
+    use JVSchiebetorDiagnostics;
     private const VM_UPDATE_ID = 10603;
     private const WARNING_LAMP_SECONDS = 300;
     private const LAMP_STOP_MAX_ATTEMPTS = 3;
@@ -45,6 +48,7 @@ class JVSchiebetor extends IPSModule
         $this->RegisterAttributeString('LastSnapshot', '');
         $this->RegisterTimer('Watchdog', 0, 'JVS_Refresh($_IPS["TARGET"]);');
         $this->RegisterTimer('LampStopWorker', 0, 'JVS_ProcessWarningLampStop($_IPS["TARGET"]);');
+        $this->DiagCreate();
         $this->SetVisualizationType(1);
     }
 
@@ -120,6 +124,7 @@ class JVSchiebetor extends IPSModule
         if ((int)$Message !== self::VM_UPDATE_ID) return;
         $id = (int)$SenderID;
         $this->Refresh();
+        $this->DiagInputEvent($id, is_array($Data)?$Data:[], (int)$TimeStamp);
     }
 
 
@@ -365,6 +370,8 @@ class JVSchiebetor extends IPSModule
     // Fixed device identity; no configurable switching target.
     protected function LampRPC(string $method, array $params = []): array
     {
+        $this->DiagLamp('RPC_SEND', ['methode'=>$method,'parameter'=>$params]);
+        $rpcStarted = microtime(true);
         $ch = curl_init('http://192.168.103.94/rpc');
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true,
@@ -376,8 +383,18 @@ class JVSchiebetor extends IPSModule
         $body = curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlError = curl_error($ch);
+        $curlErrno = curl_errno($ch);
         curl_close($ch);
         $data = json_decode((string)$body, true);
+        $result = is_array($data['result'] ?? null) ? $data['result'] : [];
+        $fields = ['id','output','was_on','timer_started_at','timer_duration','source',
+            'in_mode','initial_state','auto_on','auto_off','auto_off_delay','ver','fw_id'];
+        $this->DiagLamp('RPC_ANTWORT', ['methode'=>$method,'http'=>$status,
+            'dauer_ms'=>(int)round((microtime(true)-$rpcStarted)*1000),'curl_errno'=>$curlErrno,
+            'curl_fehler'=>substr($curlError,0,300),
+            'rpc_fehler'=>substr((string)($data['error']['message']??''),0,300),
+            'rpc_code'=>$data['error']['code']??null,'resultat'=>array_intersect_key($result,array_flip($fields)),
+            'antwort_gueltig'=>is_array($data),'resultat_gueltig'=>is_array($data['result']??null)]);
         if ($status !== 200 || !is_array($data) || isset($data['error']) || !is_array($data['result'] ?? null)) {
             $reason = $curlError !== '' ? $curlError : (string)($data['error']['message'] ?? 'Antwort fehlt/ungültig');
             throw new Exception('Warnleuchte: '.$method.' (HTTP '.$status.'): '.$reason);
@@ -387,11 +404,15 @@ class JVSchiebetor extends IPSModule
 
     private function WarningLamp(bool $start): void
     {
+        $this->DiagLamp('TASTENDRUCK', ['aktion'=>$start?'start':'stop']);
         if (!$start) {
             $this->QueueWarningLampStop();
             return;
         }
-        if (!IPS_SemaphoreEnter('JVSchiebetorLamp_'.$this->InstanceID, 100)) return;
+        if (!IPS_SemaphoreEnter('JVSchiebetorLamp_'.$this->InstanceID, 100)) {
+            $this->DiagLamp('START_BLOCKIERT', ['grund'=>'Semaphore']);
+            return;
+        }
         try {
             $s = $this->LampSnapshot();
             if (!$s['lampEnabled'] || !$this->FeedbackOnline() || $s['lampOn'] === null ||
@@ -428,13 +449,18 @@ class JVSchiebetor extends IPSModule
     private function QueueWarningLampStop(): void
     {
         $s = $this->LampSnapshot();
-        if ($s['lampStopPending'] || !$s['lampCanStop']) return;
+        if ($s['lampStopPending'] || !$s['lampCanStop']) {
+            $this->DiagLamp('STOP_NICHT_ANGENOMMEN', ['pending'=>$s['lampStopPending'],'canStop'=>$s['lampCanStop'],
+                'phase'=>$s['lampPhase'],'rest_s'=>$s['lampRemaining']]);
+            return;
+        }
         $this->WriteAttributeInteger('LampStopAttempts', 0);
         $this->WriteAttributeInteger('LampStopRequestedAt', time());
         $this->WriteAttributeString('LampError', '');
         $this->WriteAttributeBoolean('LampStopPending', true);
         $this->WriteAttributeInteger('LampStopRevision', $this->ReadAttributeInteger('LampStopRevision')+1);
         $this->SetTimerInterval('LampStopWorker', 100);
+        $this->DiagLamp('STOP_ANGENOMMEN', ['rest_s'=>$s['lampRemaining']]);
         $this->Refresh();
     }
 
@@ -448,6 +474,7 @@ class JVSchiebetor extends IPSModule
         $lock = 'JVSchiebetorLamp_'.$this->InstanceID;
         if (!IPS_SemaphoreEnter($lock, 100)) {
             if (time()-$this->ReadAttributeInteger('LampStopRequestedAt') >= 25) {
+                $this->DiagLamp('STOP_BLOCKIERT', ['grund'=>'Semaphore 25 s']);
                 $this->WriteAttributeString('LampError', 'Warnleuchte AUS nicht bestätigt – Verarbeitung blockiert');
                 $this->WriteAttributeBoolean('LampStopPending', false);
                 $this->SetTimerInterval('LampStopWorker', 0);
@@ -462,6 +489,7 @@ class JVSchiebetor extends IPSModule
             if (!$this->ReadAttributeBoolean('LampStopPending')) return;
             $attempt = $this->ReadAttributeInteger('LampStopAttempts')+1;
             $this->WriteAttributeInteger('LampStopAttempts', $attempt);
+            $this->DiagLamp('STOP_VERSUCH', ['wartezeit_s'=>time()-$this->ReadAttributeInteger('LampStopRequestedAt')]);
             if (time()-$this->ReadAttributeInteger('LampStopRequestedAt') >= 25 ||
                 !$this->BoolVarExists(17910) || IPS_GetParent(17910) !== 46468) {
                 throw new Exception('Abschaltauftrag abgelaufen oder falsche Zuordnung');
@@ -484,8 +512,11 @@ class JVSchiebetor extends IPSModule
             $this->WriteAttributeBoolean('LampStopConfirmed', true);
             $this->WriteAttributeBoolean('LampStopPending', false);
             $this->WriteAttributeString('LampError', '');
+            $this->DiagLamp('STOP_BESTAETIGT', ['output'=>$status['output']??null,
+                'timer_started_at'=>$status['timer_started_at']??null,'timer_duration'=>$status['timer_duration']??null]);
             IPS_LogMessage('JVSchiebetor', 'Notbetrieb: Warnleuchte AUS bestätigt (Versuch '.$attempt.')');
         } catch (Throwable $e) {
+            $this->DiagLamp('STOP_FEHLER', ['fehler'=>substr($e->getMessage(),0,500)]);
             IPS_LogMessage('JVSchiebetor', 'Warnleuchte AUS Versuch '.$this->ReadAttributeInteger('LampStopAttempts').': '.$e->getMessage());
             if ($this->ReadAttributeInteger('LampStopAttempts') < self::LAMP_STOP_MAX_ATTEMPTS &&
                 time()-$this->ReadAttributeInteger('LampStopRequestedAt') < 25) {
@@ -524,6 +555,7 @@ class JVSchiebetor extends IPSModule
         if ($force || $retry || $data !== $last) {
             $this->SetBuffer('LivePublishRetry', $this->UpdateVisualizationValue($data) ? '0' : '1');
         }
+        $this->DiagObserve($snapshot);
     }
 
     public function RequestAction($Ident, $Value)

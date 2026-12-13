@@ -175,7 +175,8 @@
     let label=mode==='active'?'Lichtgitter – Notbetrieb':mode==='after'?'Lichtgitter – Nachlauf':mode==='ok'?'Lichtgitter OK':mode==='fault'?'Lichtgitter unterbrochen':'Lichtgitter unbekannt';
     if (!isFresh || (inWindow&&raw==='unknown'))label+=' – Offline';
     else if(mode==='active'&&latest.lampOn!==true)label+=' – Warnleuchte '+(latest.lampOn===false?'AUS':'unbekannt');
-    if(isFresh&&latest.lampError)label+=' – Fehler';
+    if(isFresh&&latest.lampError)label+=
+      phase==='idle'&&latest.lampOn===false?' – Warnleuchte: letzter Fehler':' – Warnleuchte: Fehler';
     put(heading,label);
     flag(heading,'title',isFresh ? latest.lampError||'' : '');
     put(lampTime,mode==='active'?String(Math.floor(remaining/60)).padStart(2,'0')+':'+String(remaining%60).padStart(2,'0'):'');
