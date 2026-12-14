@@ -49,11 +49,15 @@ function snap(SimGate $g,float $dt=0):array{
 }
 function check(bool $ok,string $name):void{if(!$ok)throw new RuntimeException($name);echo "OK ".$name.PHP_EOL;}
 $g=setup();$s=snap($g);
-check($s['position']==='ZU'&&$s['positionPercent']===100,'closed calibration');
+check($s['position']==='ZU'&&$s['positionPercent']===100&&$s['endCloseConfirmed']===true,'closed calibration');
+setv(47901,false,1000);$s=snap($g);
+check($s['endCloseConfirmed']===true&&$s['ligiRaw']==='fault','closed feedback and raw fault remain independent');
+setv(47901,true,1000);
 setv(20465,false,1001);$s=snap($g,1);
 check($s['position']==='ZU'&&$s['positionPercent']===100&&$s['positionKnown']&&$s['warning']!=='','independent closed end survives feedback outage');
 setv(20465,true,1002);setv(56511,true,1002);$s=snap($g,1);
 setv(56808,false,1003);$s=snap($g,1);
+check($s['endCloseConfirmed']===false,'leaving physical closed end restores status visibility');
 $s=snap($g,3);$before=$s['positionPercent'];
 check($before>0&&$before<100,'actual direction updates estimate');
 $s=snap($g,7);
@@ -74,7 +78,7 @@ check($s['positionPercent']===-1&&$s['positionLastPercent']===$before,'no fabric
 setv(44652,true,1032);$s=snap($g,1);
 check($s['position']==='AUF'&&$s['positionPercent']===0,'target end wins over lingering motion');
 setv(56808,true,1033);$s=snap($g,1);
-check(!$s['positionKnown']&&$s['positionPercent']===-1,'contradictory ends rejected');
+check(!$s['positionKnown']&&$s['positionPercent']===-1&&$s['endCloseConfirmed']===false,'contradictory ends rejected');
 $g=setup();snap($g);setv(56511,true,1001);snap($g,1);setv(56808,false,1002);snap($g,1);
 $s=snap($g,3);$before=$s['positionPercent'];
 // Same current direction, changed timestamp proves intervening transition.

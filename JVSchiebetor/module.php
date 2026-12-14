@@ -339,6 +339,8 @@ class JVSchiebetor extends IPSModule
             'position' => $displayState,
             'signal' => $positionValid ? $signal : 0,
             'positionKnown' => $positionValid,
+            // Display-only: confirmed physical ZU feedback, independent of motion estimate.
+            'endCloseConfirmed' => $online && $validEnds && $close && !$open,
             'heartbeat' => ($moving || $this->ReadAttributeInteger('LampUntil') + 3 > $now || $this->ReadAttributeBoolean('LampStopPending')) ? $now : intdiv($now, 2) * 2,
             'blinkPeriodMs' => 1600,
             'warning' => $warning,
@@ -572,7 +574,7 @@ class JVSchiebetor extends IPSModule
             'notbetrieb_letzter_modulstatus'=>$last['lampPhase']??null,
             'notbetrieb_fehler'=>$this->ReadAttributeString('LampError')
         ];
-        return JVSchiebetorReport::Build($this->InstanceID,'0.2.10 / Build 13',
+        return JVSchiebetorReport::Build($this->InstanceID,'0.2.11 / Build 14',
             $logs['DiagnosisLigi'],$logs['DiagnosisLamp'],$current,time());
     }
 

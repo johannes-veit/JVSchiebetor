@@ -52,6 +52,7 @@
 #jvs-root .jvs-ligi{flex:0 0 auto;background:#fff;border-radius:6px;padding:8px;display:grid;gap:5px;font-size:clamp(12px,2.4vw,16px)}
 #jvs-root .jvs-ligi-row{display:flex;align-items:center;gap:8px}
 #jvs-root .jvs-ligi-dot{width:15px;height:15px;border-radius:50%;background:#999;flex:none}
+#jvs-root .jvs-ligi[data-mode="blank"] .jvs-ligi-dot{visibility:hidden}
 #jvs-root .jvs-ligi[data-mode="ok"] .jvs-ligi-dot{background:#16954a}
 #jvs-root .jvs-ligi[data-mode="fault"] .jvs-ligi-dot{background:#ce2424}
 #jvs-root .jvs-ligi[data-mode="active"] .jvs-ligi-dot,#jvs-root .jvs-ligi[data-mode="after"] .jvs-ligi-dot{background:#ce2424;animation:jvs-ligi-red 1.6s ease-in-out infinite}
@@ -185,7 +186,11 @@
     const stopping=latest.lampStopPending===true || stopSentAt>0;
     const since=Math.max(0,Math.floor((Date.now()-receivedAt)/1000));
     const remaining=Math.max(0,Number(latest.lampRemaining||0)-since);
-    const mode=inWindow&&isFresh ? phase : raw;
+    // In confirmed end position ZU, MOD 45 does not reliably report the physical SKS state.
+    // Hide only the ordinary indication; active/ending notbetrieb and unresolved output faults retain priority.
+    const blank=isFresh&&latest.endCloseConfirmed===true&&phase==='idle'&&
+        !stopping&&!latest.lampCanStop&&latest.lampOn!==true;
+    const mode=blank?'blank':inWindow&&isFresh ? phase : raw;
     if(ligi.dataset.mode!==mode)ligi.dataset.mode=mode;
     let label=mode==='active'?'Lichtgitter – Notbetrieb':mode==='after'?'Lichtgitter – Nachlauf':mode==='ok'?'Lichtgitter OK':mode==='fault'?'Lichtgitter unterbrochen':'Lichtgitter unbekannt';
     if (!isFresh || (inWindow&&raw==='unknown'))label+=' – Offline';
@@ -193,11 +198,11 @@
     if(isFresh && ((inWindow && latest.lampError) ||
         (mode==='active' && latest.lampOn!==true) ||
         (phase==='idle' && latest.lampOn===true && latest.lampError)))label+=' – Fehler';
-    put(heading,label);
+    put(heading,blank?'':label);
     flag(heading,'title','');
     put(lampTime,mode==='active'?String(Math.floor(remaining/60)).padStart(2,'0')+':'+String(remaining%60).padStart(2,'0'):'');
-    flag(lampStart,'hidden',!(raw==='fault'&&!inWindow));
-    flag(lampStart,'disabled',!isFresh||awaitingSync||stopping||!latest.lampEnabled||latest.lampOn!==false||Date.now()-actionAt<2500);
+    flag(lampStart,'hidden',blank||!(raw==='fault'&&!inWindow));
+    flag(lampStart,'disabled',blank||!isFresh||awaitingSync||stopping||!latest.lampEnabled||latest.lampOn!==false||Date.now()-actionAt<2500);
     flag(lampStop,'hidden',!isFresh||(!latest.lampCanStop&&!stopping));
     flag(lampStop,'disabled',!isFresh||stopping);
     put(lampStop,stopping?'Wird beendet …':'Notbetrieb beenden');

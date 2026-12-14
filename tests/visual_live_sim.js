@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('fs'),path=require('path'),assert=require('assert');
 const h=fs.readFileSync(path.join(__dirname,'../JVSchiebetor/module.html'),'utf8');
-const initial={liveSeq:'1',position:'ZU',signal:4,online:true,ready:true,enabled:true,positionKnown:true,positionPercent:100,positionLastPercent:100,positionRemaining:-1,positionEstimateUntil:0,ligiRaw:'ok',lampPhase:'idle',lampRemaining:0,lampOn:false,lampEnabled:true,lampCanStop:false,lampStopPending:false,lampStopRevision:0,lampError:''};
+const initial={liveSeq:'1',position:'ZU',signal:4,online:true,ready:true,enabled:true,positionKnown:true,endCloseConfirmed:true,positionPercent:100,positionLastPercent:100,positionRemaining:-1,positionEstimateUntil:0,ligiRaw:'ok',lampPhase:'idle',lampRemaining:0,lampOn:false,lampEnabled:true,lampCanStop:false,lampStopPending:false,lampStopRevision:0,lampError:''};
 const js=h.match(/<script>([\s\S]*?)<\/script>/)[1].replace('__JVS_INITIAL__',JSON.stringify(initial));
 function target(){return{listeners:new Map(),addEventListener(k,f){if(!this.listeners.has(k))this.listeners.set(k,new Set());this.listeners.get(k).add(f)},removeEventListener(k,f){this.listeners.get(k)?.delete(f)},emit(k){for(const f of [...(this.listeners.get(k)||[])])f()}}}
 function el(){return Object.assign(target(),{dataset:{},style:{setProperty(){}},classList:{s:new Set(),add(...a){a.forEach(x=>this.s.add(x))},remove(...a){a.forEach(x=>this.s.delete(x))},toggle(x,b){if(b)this.s.add(x);else this.s.delete(x)}},textContent:'',hidden:false,disabled:false,children:{},isConnected:true,querySelector(k){return this.children[k]??=el()},querySelectorAll(){return this.buttons||[]}})}
@@ -15,12 +15,29 @@ const tick=ms=>{now+=ms;for(const f of [...timers.values()])f()};
 const msg=(d={})=>{if(Number.isInteger(d.lampStopRevision))revision=Math.max(revision,d.lampStopRevision);
   const req=[...calls].reverse().find(x=>x[0]==='LiveStatus'&&x[1].startsWith('refresh:'));
   win.handleMessage(JSON.stringify({...initial,liveSeq:String(++seq),lampStopRevision:revision,
-    liveReply:req?req[1].slice(8):'',...d}));};
+    liveReply:req?req[1].slice(8):'',endCloseConfirmed:(d.position??initial.position)==='ZU'&&d.online!==false&&d.positionKnown!==false,...d}));};
 const check=(x,name)=>{assert(x,name);console.log('OK '+name)};
 run();
 check(node('.jvs-percent').textContent==='100 %'&&calls.length===1&&calls[0][0]==='LiveStatus','immediate initial status and read-only refresh');
 check(root.buttons[0].disabled&&!root.buttons[1].disabled,'initial handshake locks movement but not STOP');
 msg();check(!root.buttons[0].disabled,'matching reply enables movement immediately');
+const ligiLabel=()=>ligi().querySelector('.jvs-ligi-state').textContent;
+const beforeLigiTest=calls.length;
+check(ligiLabel()===''&&ligi().dataset.mode==='blank'&&node('.jvs-ligi-start').hidden,'confirmed ZU hides normal status');
+msg({ligiRaw:'fault'});
+check(ligiLabel()===''&&ligi().dataset.mode==='blank'&&node('.jvs-ligi-start').hidden&&node('.jvs-ligi-start').disabled,'confirmed ZU hides unreliable fault and start button');
+msg({position:'LÄUFT AUF',endCloseConfirmed:true,ligiRaw:'fault'});
+check(ligiLabel()==='','actual closed end takes precedence over movement label');
+msg({position:'LÄUFT AUF',endCloseConfirmed:false,ligiRaw:'fault'});
+check(ligiLabel()==='Lichtgitter unterbrochen'&&!node('.jvs-ligi-start').hidden,'leaving physical ZU reveals fault without command');
+msg({position:'AUF',ligiRaw:'ok'});
+check(ligiLabel()==='Lichtgitter OK','open status remains visible');
+msg({position:'ZU',ligiRaw:'fault',lampPhase:'active',lampOn:true,lampRemaining:250,lampCanStop:true});
+check(ligi().dataset.mode==='active'&&ligiLabel()==='Lichtgitter – Notbetrieb'&&!node('.jvs-ligi-stop').hidden&&ligi().querySelector('.jvs-ligi-time').textContent==='04:10','Notbetrieb remains visible at ZU');
+msg({position:'ZU',lampPhase:'after',lampOn:false});
+check(ligi().dataset.mode==='after'&&ligiLabel()==='Lichtgitter – Nachlauf','after-phase remains visible at ZU');
+msg();
+check(ligiLabel()===''&&calls.length===beforeLigiTest,'closed idle returns to empty without action');
 tick(6000);check(node('.jvs-percent').textContent==='100 %','short jitter tolerated');
 tick(2100);check(node('.jvs-percent').textContent==='100 % (zuletzt)'&&node('.jvs-state').textContent==='LETZTER\nSTAND'&&root.buttons[0].disabled&&!root.buttons[1].disabled,'stale position honest, no new movement, manual STOP retained');
 check(node('.jvs-position').classList.s.size===0,'stale color removed');
@@ -45,13 +62,13 @@ msg({ligiRaw:'fault',lampPhase:'active',lampRemaining:249,lampOn:true,lampCanSto
 check(stop.disabled,'stop pending blocks duplicate');
 msg({ligiRaw:'fault',lampPhase:'after',lampOn:false,lampStopRevision:1,lampCanStop:false});
 check(stop.hidden&&node('.jvs-ligi-start').hidden,'three-second after-phase hides buttons');
-msg({ligiRaw:'fault',lampPhase:'idle',lampOn:false,lampStopRevision:1,lampCanStop:false});
+msg({position:'AUF',ligiRaw:'fault',lampPhase:'idle',lampOn:false,lampStopRevision:1,lampCanStop:false});
 check(!node('.jvs-ligi-start').hidden&&!node('.jvs-ligi-start').disabled,'fault button returns');
 run();check(timers.size===1&&root.buttons[0].listeners.get('click').size===1,'reinitialization cleans old timer and handlers');
 msg();
-msg({ligiRaw:'ok',lampPhase:'idle',lampOn:false,lampError:'RPC timeout'});
+msg({position:'AUF',ligiRaw:'ok',lampPhase:'idle',lampOn:false,lampError:'RPC timeout'});
 check(ligi().querySelector('.jvs-ligi-state').textContent==='Lichtgitter OK','historical fault stays in diagnostics');
-msg({ligiRaw:'fault',lampPhase:'idle',lampOn:false,lampError:'RPC timeout'});
+msg({position:'AUF',ligiRaw:'fault',lampPhase:'idle',lampOn:false,lampError:'RPC timeout'});
 check(ligi().querySelector('.jvs-ligi-state').textContent==='Lichtgitter unterbrochen','raw fault unchanged');
 msg({ligiRaw:'ok',lampPhase:'active',lampOn:true,lampError:'RPC timeout'});
 check(ligi().querySelector('.jvs-ligi-state').textContent==='Lichtgitter – Notbetrieb – Fehler','current error generic');
